@@ -1,0 +1,2043 @@
+---
+title: "Vietnam Demand Reduction Evaluation"
+format: html
+editor: visual
+---
+
+## Packages
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(palettetown)
+library(MatchIt)
+library(gtsummary)
+library(kableExtra)
+library(MASS)
+library(poLCA)
+library(ggdag)
+```
+
+## Import Data
+
+```{r}
+pre <- read_excel("Bear_Bile_Demand_Reduction_Pre-Implementation_Survey_-_all_versions_-_Vietnamese_-_2025-06-17-20-07-41.xlsx")
+post <- read_excel("Bear_Bile_Demand_Reduction_Post-Implementation_Survey_-_all_versions_-_English_en_-_2025-06-17-20-03-10.xlsx")
+pre <- janitor::clean_names(pre)
+post <- janitor::clean_names(post)
+```
+
+## Subset data: LCA
+
+```{r}
+
+pre$interview_details_chon_xa_ban_dang_sinh_song <- as.factor(pre$interview_details_chon_xa_ban_dang_sinh_song)
+pre$phan_2_thong_tin_ca_nhan_ban_co_phai_la_nguoi_dan_xa_nay_khong <- as.factor(pre$phan_2_thong_tin_ca_nhan_ban_co_phai_la_nguoi_dan_xa_nay_khong)
+pre$phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_nuoi_tui_mat_gau_nuoi_la_khi_nao <- as.factor(pre$phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_nuoi_tui_mat_gau_nuoi_la_khi_nao)
+pre$phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_hoang_da_tui_mat_gau_hoang_da_la_khi_nao <- as.factor(pre$phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_hoang_da_tui_mat_gau_hoang_da_la_khi_nao)
+pre$phan_3_phuong_phap_crosswise_1_ban_sinh_tu_thang_8_den_thang_12_2_ban_da_su_dung_mat_gau <- as.factor(pre$phan_3_phuong_phap_crosswise_1_ban_sinh_tu_thang_8_den_thang_12_2_ban_da_su_dung_mat_gau)
+pre$phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc <- as.factor(pre$phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc)
+pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua <- as.factor(pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua)
+pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua <- as.factor(pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua)
+pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua <- as.factor(pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua)
+pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua <- as.factor(pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua)
+
+
+target <- c("Xã Quỳnh Thọ", "xã_quỳnh_thọ")
+pre_control_lca <- pre %>% 
+  dplyr::filter(phan_1_su_cho_phep_theo_dao_duc_ban_co_dong_y_tham_gia_cuoc_khao_sat_nay_khong == "Có") %>% 
+  dplyr::filter(interview_details_chon_xa_ban_dang_sinh_song %in% target) %>% 
+  dplyr::filter(phan_2_thong_tin_ca_nhan_ban_co_phai_la_nguoi_dan_xa_nay_khong == "Có") %>% 
+  mutate(bb_farm_last_year_num = dplyr::recode(phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_nuoi_tui_mat_gau_nuoi_la_khi_nao,
+                                 "a1" = 1,
+                                 "b1" = 1,
+                                 "c1" = 0,
+                                 "e1" = 0,
+                                 "Hơn 10 năm trước" = 0,
+                                 "Không nhớ" = 0,
+                                 "Không sử dụng mật gấu nuôi" = 0,
+                                 "Trong vòng sáu tháng qua" = 1,
+                                 "Từ 1-5 năm trước" = 0,
+                                 "Từ 6-10 năm trước" = 0,
+                                 "Từ 6-12 tháng qua" = 1)) %>% 
+  mutate(bb_wild_last_year_num = dplyr::recode(phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_hoang_da_tui_mat_gau_hoang_da_la_khi_nao,
+                                        "a2" = 1,
+                                        "b2" = 1,
+                                        "d2" = 0,
+                                        "Hơn 10 năm trước" = 0,
+                                        "Không nhớ" = 0,
+                                        "Không sử dụng mật gấu hoang dã" = 0,
+                                        "Từ 1-5 năm trước" = 0,
+                                        "Từ 6-10 năm trước" = 0)) %>% 
+  mutate(crosswise = dplyr::recode(phan_3_phuong_phap_crosswise_1_ban_sinh_tu_thang_8_den_thang_12_2_ban_da_su_dung_mat_gau,
+                            "both" = 1,
+                            "Cả hai hoặc không câu trả lời nào của tôi là \"có\"" = 1,
+                            "Chỉ một câu trả lời của tôi là \"có\""= 0,
+                            "one" = 0)) %>% 
+  dplyr::filter(age <160) %>% 
+  mutate(belief_farmed_medicinal = fct_recode(phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc,
+                                          "Neither agree nor disagree" = "Bình thường",
+                                          "Agree" = "Đồng ý" ,
+                                          "Strongly agree" = "Hoàn toàn đồng ý",
+                                          "DK" ="Không biết",
+                                          "Disagree" = "Không đồng ý",
+                                          "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_wild_medicinal = fct_recode(phan_5_niem_tin_mat_gau_hoang_da_tui_mat_gau_hoang_da_co_gia_tri_y_hoc,
+                                          "Neither agree nor disagree" = "Bình thường",
+                                          "Agree" = "Đồng ý" ,
+                                          "Strongly agree" = "Hoàn toàn đồng ý",
+                                          "DK" ="Không biết",
+                                          "Disagree" = "Không đồng ý",
+                                          "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_buy_wild = fct_recode(phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_hoang_da_tui_mat_gau_hoang_da,
+                                          "Neither agree nor disagree" = "Bình thường",
+                                          "Agree" = "Đồng ý" ,
+                                          "Strongly agree" = "Hoàn toàn đồng ý",
+                                          "DK" ="Không biết",
+                                          "Disagree" = "Không đồng ý",
+                                          "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_buy_farm = fct_recode(phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_nuoi_tui_mat_gau_nuoi,
+                                      "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_give_respect = fct_recode(phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_ton_trong,
+                                      "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_give_care = fct_recode(phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_quan_tam,
+                                          "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_find_wild = fct_recode(phan_5_niem_tin_gau_thi_de_tim_thay_trong_tu_nhien,
+                                       "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_harm_wild = fct_recode(phan_5_niem_tin_su_dung_mat_gau_khong_gay_hai_cho_loai_gau_trong_tu_nhien,
+                                       "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(receive_bb = fct_recode(phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua,
+                                       "1" = "yes",
+                                       "0" = "no" ,
+                                       "1" = "Có",
+                                       "0" = "Không")) %>% 
+   mutate(give_bb = fct_recode(phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua,
+                                       "1" = "yes",
+                                       "0" = "no" ,
+                                       "1" = "Có",
+                                       "0" = "Không")) %>% 
+  mutate(time = 0, group = 0)
+
+treatment_target <- c("Xã Quỳnh Lương", "xã_quỳnh_lương")
+pre_treatment_lca <- pre %>% 
+  dplyr::filter(pre$phan_1_su_cho_phep_theo_dao_duc_ban_co_dong_y_tham_gia_cuoc_khao_sat_nay_khong == "Có") %>%
+  dplyr::filter(interview_details_chon_xa_ban_dang_sinh_song %in% treatment_target) %>% 
+  dplyr::filter(phan_2_thong_tin_ca_nhan_ban_co_phai_la_nguoi_dan_xa_nay_khong == "Có") %>% 
+  mutate(bb_farm_last_year_num = dplyr::recode(phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_nuoi_tui_mat_gau_nuoi_la_khi_nao,
+                                        "a1" = 1,
+                                        "b1" = 1,
+                                        "c1" = 0,
+                                        "e1" = 0,
+                                        "Hơn 10 năm trước" = 0,
+                                        "Không nhớ" = 0,
+                                        "Không sử dụng mật gấu nuôi" = 0,
+                                        "Trong vòng sáu tháng qua" = 1,
+                                        "Từ 1-5 năm trước" = 0,
+                                        "Từ 6-10 năm trước" = 0,
+                                        "Từ 6-12 tháng qua" = 1)) %>% 
+  mutate(bb_wild_last_year_num = dplyr::recode(phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_hoang_da_tui_mat_gau_hoang_da_la_khi_nao,
+                                        "a2" = 1,
+                                        "b2" = 1,
+                                        "d2" = 0,
+                                        "Hơn 10 năm trước" = 0,
+                                        "Không nhớ" = 0,
+                                        "Không sử dụng mật gấu hoang dã" = 0,
+                                        "Từ 1-5 năm trước" = 0,
+                                        "Từ 6-10 năm trước" = 0)) %>% 
+  mutate(crosswise = dplyr::recode(phan_3_phuong_phap_crosswise_1_ban_sinh_tu_thang_8_den_thang_12_2_ban_da_su_dung_mat_gau,
+                            "both" = 1,
+                            "Cả hai hoặc không câu trả lời nào của tôi là \"có\"" = 1,
+                            "Chỉ một câu trả lời của tôi là \"có\""= 0,
+                            "one" = 0)) %>% 
+  dplyr::filter(age <160) %>% 
+  mutate(belief_farmed_medicinal = fct_recode(phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc,
+                                              "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_wild_medicinal = fct_recode(phan_5_niem_tin_mat_gau_hoang_da_tui_mat_gau_hoang_da_co_gia_tri_y_hoc,
+                                              "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_buy_wild = fct_recode(phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_hoang_da_tui_mat_gau_hoang_da,
+                                      "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_buy_farm = fct_recode(phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_nuoi_tui_mat_gau_nuoi,
+                                      "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_give_respect = fct_recode(phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_ton_trong,
+                                          "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_give_care = fct_recode(phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_quan_tam,
+                                       "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_find_wild = fct_recode(phan_5_niem_tin_gau_thi_de_tim_thay_trong_tu_nhien,
+                                       "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_harm_wild = fct_recode(phan_5_niem_tin_su_dung_mat_gau_khong_gay_hai_cho_loai_gau_trong_tu_nhien,
+                                       "Neither agree nor disagree" = "Bình thường",
+                                      "Agree" = "Đồng ý" ,
+                                      "Strongly agree" = "Hoàn toàn đồng ý",
+                                      "DK" ="Không biết",
+                                      "Disagree" = "Không đồng ý",
+                                      "Strongly disagree" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(receive_bb = fct_recode(phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua,
+                               "1" = "yes",
+                               "0" = "no" ,
+                               "1" = "Có",
+                               "0" = "Không")) %>% 
+  mutate(give_bb = fct_recode(phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua,
+                               "1" = "yes",
+                               "0" = "no" ,
+                               "1" = "Có",
+                               "0" = "Không")) %>% 
+  mutate(time = 0, group = 1)
+
+#Post
+post_control_lca <- post %>% 
+  dplyr::filter(post$do_you_agree_to_participate_in_this_survey == "Yes") %>% 
+  dplyr::filter(select_which_commune_you_are_in == "Xã Quỳnh Thọ") %>% 
+  dplyr::filter(is.na(if_so_when_did_you_last_live_in_this_commune_can_estimate_the_time) | year(if_so_when_did_you_last_live_in_this_commune_can_estimate_the_time) >= 2023) %>% 
+  mutate(bb_farm_last_year_num = dplyr::recode(when_was_the_most_recent_time_you_used_farmed_bear_bile_farmed_gallbladder,
+                                        "Between 1-5 years ago" = 0,
+                                        "Between 6-10 years ago" = 0,
+                                        "Between the last 6-12 months" = 1,
+                                        "Don't remember" = 0,
+                                        "More than 10 years ago" = 0,
+                                        "Within the last six months" = 1)) %>% 
+  mutate(crosswise = dplyr::recode(x1_you_were_born_between_august_and_december_2_you_have_used_bear_bile,
+                            "Both or none of my answers are \"Yes\"." = 1,
+                            "Only one of my answers is \"Yes\"." = 0)) %>% 
+  dplyr::filter(age <160 & age >18) %>% 
+  mutate(belief_farmed_medicinal = fct_recode(farmed_bear_bile_has_medicinal_value,
+                                              "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_wild_medicinal = fct_recode(wild_bear_bile_bear_gallbladder_has_medicinal_value,
+                                              "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_buy_wild = fct_recode(it_is_easy_to_find_places_to_buy_wild_bear_bile_bear_gallbladder,
+                                            "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_buy_farm = fct_recode(it_is_easy_to_find_places_to_buy_farmed_bear_bile_bear_gallbladder,
+                                     "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_give_respect = fct_recode(a_gift_of_bear_bile_shows_respect,
+                                      "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_give_care = fct_recode(a_gift_of_bear_bile_shows_caring,
+                                          "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_find_wild = fct_recode(bears_are_common_to_find_in_the_wild,
+                                      "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_harm_wild = fct_recode(using_bear_bile_does_not_harm_bears_in_the_wild,
+                                       "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(receive_bb = fct_recode(have_you_ever_received_a_gift_of_bear_bile_bear_gallbladder_from_someone_as_a_gift,
+                               "1" = "Yes",
+                               "0" = "No")) %>% 
+  mutate(give_bb = fct_recode(have_you_ever_given_bear_bile_bear_gallbladder_to_someone_as_a_gift,
+                               "1" = "Yes",
+                               "0" = "No")) %>% 
+  mutate(time = 1, group = 0)
+
+post_treatment_lca <- post %>% 
+  dplyr::filter(post$do_you_agree_to_participate_in_this_survey == "Yes") %>% 
+  dplyr::filter(select_which_commune_you_are_in == "Xã Quỳnh Lương") %>% 
+  dplyr::filter(is.na(if_so_when_did_you_last_live_in_this_commune_can_estimate_the_time) | year(if_so_when_did_you_last_live_in_this_commune_can_estimate_the_time) >= 2023) %>% 
+  mutate(bb_farm_last_year_num = dplyr::recode(when_was_the_most_recent_time_you_used_farmed_bear_bile_farmed_gallbladder,
+                                        "Between 1-5 years ago" = 0,
+                                        "Between 6-10 years ago" = 0,
+                                        "Between the last 6-12 months" = 1,
+                                        "Don't remember" = 0,
+                                        "More than 10 years ago" = 0,
+                                        "Within the last six months" = 1)) %>% 
+  mutate(crosswise = dplyr::recode(x1_you_were_born_between_august_and_december_2_you_have_used_bear_bile,
+                            "Both or none of my answers are \"Yes\"." = 1,
+                            "Only one of my answers is \"Yes\"." = 0)) %>% 
+  dplyr::filter(age <150 & age >18) %>% 
+  mutate(belief_farmed_medicinal = fct_recode(farmed_bear_bile_has_medicinal_value,
+                                              "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_wild_medicinal = fct_recode(wild_bear_bile_bear_gallbladder_has_medicinal_value,
+                                              "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_buy_wild = fct_recode(it_is_easy_to_find_places_to_buy_wild_bear_bile_bear_gallbladder,
+                                      "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_buy_farm = fct_recode(it_is_easy_to_find_places_to_buy_farmed_bear_bile_bear_gallbladder,
+                                      "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_give_respect = fct_recode(a_gift_of_bear_bile_shows_respect,
+                                          "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_give_care = fct_recode(a_gift_of_bear_bile_shows_caring,
+                                      "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_find_wild = fct_recode(bears_are_common_to_find_in_the_wild,
+                                       "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(belief_harm_wild = fct_recode(using_bear_bile_does_not_harm_bears_in_the_wild,
+                                       "Neutral" = "Neutral",
+                                              "Agree" = "Agree" ,
+                                              "Strongly agree" = "Strongly agree",
+                                              "DK" ="I don't know",
+                                              "Disagree" = "Disagree",
+                                              "Strongly disagree" = "Strongly disagree")) %>% 
+  mutate(receive_bb = fct_recode(have_you_ever_received_a_gift_of_bear_bile_bear_gallbladder_from_someone_as_a_gift,
+                               "1" = "Yes",
+                               "0" = "No")) %>% 
+  mutate(give_bb = fct_recode(have_you_ever_given_bear_bile_bear_gallbladder_to_someone_as_a_gift,
+                               "1" = "Yes",
+                               "0" = "No")) %>% 
+  mutate(time = 1, group = 1)
+
+```
+
+## Combining data for LCA
+
+```{r}
+pre_control_lca <- pre_control_lca %>% 
+  rename(medicine_used = phan_2_thong_tin_ca_nhan_ban_da_su_dung_hinh_thuc_cham_soc_y_te_nao_trong_12_thang_qua_danh_vao_tat_ca_su_lua_chon_phu_hop) %>% 
+  rename(farmed_medicinal = phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc)
+
+pre_treatment_lca <- pre_treatment_lca %>% 
+  rename(medicine_used = phan_2_thong_tin_ca_nhan_ban_da_su_dung_hinh_thuc_cham_soc_y_te_nao_trong_12_thang_qua_danh_vao_tat_ca_su_lua_chon_phu_hop) %>% 
+  rename(farmed_medicinal = phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc)
+
+post_control_lca <- post_control_lca %>% 
+  rename(medicine_used = which_types_of_medical_care_have_you_used_in_the_last_12_months_mark_all_that_apply) %>% 
+  rename(farmed_medicinal = farmed_bear_bile_has_medicinal_value)
+  
+post_treatment_lca <- post_treatment_lca %>% 
+  rename(medicine_used = which_types_of_medical_care_have_you_used_in_the_last_12_months_mark_all_that_apply) %>% 
+  rename(farmed_medicinal = farmed_bear_bile_has_medicinal_value)
+
+#bb use
+pre_control_lca$bb_farm_last_year_num[is.na(pre_control_lca$bb_farm_last_year_num)] <- 0
+pre_treatment_lca$bb_farm_last_year_num[is.na(pre_treatment_lca$bb_farm_last_year_num)] <- 0
+post_control_lca$bb_farm_last_year_num[is.na(post_control_lca$bb_farm_last_year_num)] <- 0
+post_treatment_lca$bb_farm_last_year_num[is.na(post_treatment_lca$bb_farm_last_year_num)] <- 0
+
+#subset datasets prior to combination
+pre_control_lca_sub <- pre_control_lca %>% 
+  dplyr::select(group, time, age, medicine_used, gender, belief_farmed_medicinal, belief_wild_medicinal, belief_find_wild, give_bb, receive_bb, bb_farm_last_year_num, belief_buy_wild, belief_buy_farm, belief_give_respect, belief_give_care, belief_harm_wild)
+pre_treatment_lca_sub <- pre_treatment_lca %>% 
+  dplyr::select(group, time, age, medicine_used, gender, belief_farmed_medicinal, belief_wild_medicinal, belief_find_wild, give_bb, receive_bb, bb_farm_last_year_num, belief_buy_wild, belief_buy_farm, belief_give_respect, belief_give_care, belief_harm_wild)
+post_control_lca_sub <- post_control_lca %>% 
+  dplyr::select(group, time, age, medicine_used, gender, belief_farmed_medicinal, belief_wild_medicinal, belief_find_wild, give_bb, receive_bb, bb_farm_last_year_num, belief_buy_wild, belief_buy_farm, belief_give_respect, belief_give_care, belief_harm_wild)
+post_treatment_lca_sub <- post_treatment_lca %>% 
+  dplyr::select(group, time, age, medicine_used, gender, belief_farmed_medicinal, belief_wild_medicinal, belief_find_wild, give_bb, receive_bb, bb_farm_last_year_num, belief_buy_wild, belief_buy_farm, belief_give_respect, belief_give_care, belief_harm_wild)
+
+#combine to one master dataset
+df_combined_lca <- rbind(pre_control_lca_sub, pre_treatment_lca_sub, post_control_lca_sub, post_treatment_lca_sub)
+
+#collpase medicine use
+df_combined_lca$medicine_used_collapsed <- fct_collapse(df_combined_lca$medicine_used,
+  Western = c("Western medicine", "Thuốc tây", "Western medicine Other"),
+  Herbal = c("Herbal-based traditional medicine", 
+                  "Y học cổ truyền dựa trên thực vật",
+             "Herbal"),
+  Animal = c("Y học cổ truyền dựa trên động vật"),
+  Spiritual = c("Spiritual/Shaman", "Tâm linh/thầy cúng"),
+  Mixed_non_animal = c("Western medicine Herbal-based traditional medicine",
+            "Western medicine Spiritual/Shaman Herbal-based traditional medicine",
+            "Herbal-based traditional medicine Western medicine",
+            "Thuốc tây Khác Y học cổ truyền dựa trên thực vật",
+            "Thuốc tây Tâm linh/thầy cúng",
+            "Thuốc tây Tâm linh/thầy cúng Y học cổ truyền dựa trên thực vật",
+            "Thuốc tây Y học cổ truyền dựa trên thực vật",
+            "Y học cổ truyền dựa trên thực vật Thuốc tây"),
+  Mixed_animal = c("Animal-based traditional medicine Herbal-based traditional medicine",
+                   "Thuốc tây Y học cổ truyền dựa trên động vật Y học cổ truyền dựa trên thực vật",
+                   "Thuốc tây Y học cổ truyền dựa trên thực vật Y học cổ truyền dựa trên động vật",
+                   "Western medicine Animal-based traditional medicine",
+                   "Western medicine Animal-based traditional medicine Herbal-based traditional medicine",
+                   "Western medicine Herbal-based traditional medicine Animal-based traditional medicine",
+                   "Y học cổ truyền dựa trên động vật Thuốc tây Y học cổ truyền dựa trên thực vật",
+                   "Y học cổ truyền dựa trên thực vật Thuốc tây Y học cổ truyền dựa trên động vật"),
+  None = c("Không", "None"),
+  Other = c("Khác")
+)
+```
+
+## LCA for DK
+
+```{r}
+df_combined_lca$age_squared <- df_combined_lca$age^2
+
+df_combined_lca$belief_farmed_medicinal <- fct_collapse(df_combined_lca$belief_farmed_medicinal,
+  Strongly_disagree = c("Strongly disagree", "1"),
+  Neither_agree_nor_disagree = c("Neither agree nor disagree", 
+                  "Neutral",
+             "3"),
+  Strongly_agree = c("Strongly agree", "5"))
+
+df_combined_lca$belief_wild_medicinal <- fct_collapse(df_combined_lca$belief_wild_medicinal,
+  Neither_agree_nor_disagree = c("Neither agree nor disagree", 
+                  "Neutral"))
+
+df_combined_lca$belief_find_wild <- fct_collapse(df_combined_lca$belief_find_wild,
+  Neither_agree_nor_disagree = c("Neither agree nor disagree", 
+                  "Neutral"))
+
+df_combined_lca$belief_buy_wild <- fct_collapse(df_combined_lca$belief_buy_wild,
+  Neither_agree_nor_disagree = c("Neither agree nor disagree", 
+                  "Neutral"))
+
+df_combined_lca$belief_buy_farm <- fct_collapse(df_combined_lca$belief_buy_farm,
+  Neither_agree_nor_disagree = c("Neither agree nor disagree", 
+                  "Neutral"))
+
+df_combined_lca$belief_give_respect <- fct_collapse(df_combined_lca$belief_give_respect,
+  Neither_agree_nor_disagree = c("Neither agree nor disagree", 
+                  "Neutral"))
+
+df_combined_lca$belief_give_care <- fct_collapse(df_combined_lca$belief_give_care,
+  Neither_agree_nor_disagree = c("Neither agree nor disagree", 
+                  "Neutral"))
+
+df_combined_lca$belief_harm_wild <- fct_collapse(df_combined_lca$belief_harm_wild,
+  Neither_agree_nor_disagree = c("Neither agree nor disagree", 
+                  "Neutral"))
+
+f <- cbind(belief_farmed_medicinal, belief_wild_medicinal, belief_find_wild, belief_buy_wild, belief_buy_farm, belief_give_respect, belief_give_care, belief_harm_wild) ~ 1
+
+lca_model_3 <- poLCA(f, data = df_combined_lca, nclass = 4, maxiter = 1000, na.rm = TRUE) #very high AIC, but 4 seems to be best
+
+f_cov <- cbind(belief_farmed_medicinal, belief_wild_medicinal, belief_find_wild, belief_buy_wild, belief_buy_farm, belief_give_respect, belief_give_care, belief_harm_wild) ~ group*time + gender + age_squared + medicine_used + give_bb + receive_bb + bb_farm_last_year_num
+
+sink("lca_cov_model.txt")
+lca_cov_model <- poLCA(f_cov, data = df_combined_lca, nclass = 4, maxiter = 1000)
+sink()
+
+#coeffecient table
+# Load tidyr and dplyr
+
+# Convert list of coefficients to a long tidy tibble
+coef_matrix <- lca_cov_model$coeff
+sink("coef-matrix.txt")
+coef_matrix
+sink()
+
+library(ggplot2)
+library(readr)
+
+# Step 1: Load your coefficient matrix (from poLCA output)
+# If it's saved as RDS or loaded from model: lca_model$coeff
+# Here, we assume a plain text CSV-style version
+coef_matrix <- as.matrix(read.table("coef-matrix.txt", header = TRUE))
+
+# Optional: name the rows (covariates) if they’re not in the file
+rownames(coef_matrix) <- c("Intercept", "group", "time", "group:time",
+                           "gender", "age_squared", "medicine_groupedMixed_animal",
+                           "give_bb0", "receive_bb0", "bb_farm_last_year_num",
+                           "bb_wild_last_year_num")
+
+# Step 2: Convert to a tidy table
+coef_df <- as.data.frame(coef_matrix) %>%
+  rownames_to_column("Covariate") %>%
+  pivot_longer(-Covariate, names_to = "Class_Comparison", values_to = "Log_Odds") %>%
+  mutate(Odds_Ratio = exp(Log_Odds),
+         Class_Comparison = recode(Class_Comparison,
+                                   "V1" = "Class 1 vs 4",
+                                   "V2" = "Class 2 vs 4",
+                                   "V3" = "Class 3 vs 4"))
+
+# Step 3: View or save the tidy table
+print(coef_df)
+# write.csv(coef_df, "tidy_lca_coefficients.csv", row.names = FALSE)
+
+# Step 4: Plot effects (log-odds and odds ratio)
+ggplot(coef_df, aes(x = reorder(Covariate, abs(Log_Odds)), y = Log_Odds, fill = Class_Comparison)) +
+  geom_col(position = position_dodge(width = 0.8)) +
+  coord_flip() +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  labs(title = "Effect of Covariates on Latent Class Membership",
+       x = "Covariate",
+       y = "Log-Odds (relative to Class 4)") +
+  theme_minimal()
+
+# (Optional) Plot odds ratios instead of log-odds
+ggplot(coef_df, aes(x = reorder(Covariate, abs(Odds_Ratio - 1)), y = Odds_Ratio, fill = Class_Comparison)) +
+  geom_col(position = position_dodge(width = 0.8)) +
+  coord_flip() +
+  geom_hline(yintercept = 1, linetype = "dashed") +
+  labs(title = "Odds Ratios for Latent Class Membership",
+       x = "Covariate",
+       y = "Odds Ratio (vs Class 4)") +
+  theme_minimal()
+
+
+```
+
+## Subset data: CIs
+
+```{r}
+#Pre
+pre$interview_details_chon_xa_ban_dang_sinh_song <- as.factor(pre$interview_details_chon_xa_ban_dang_sinh_song)
+pre$phan_2_thong_tin_ca_nhan_ban_co_phai_la_nguoi_dan_xa_nay_khong <- as.factor(pre$phan_2_thong_tin_ca_nhan_ban_co_phai_la_nguoi_dan_xa_nay_khong)
+pre$phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_nuoi_tui_mat_gau_nuoi_la_khi_nao <- as.factor(pre$phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_nuoi_tui_mat_gau_nuoi_la_khi_nao)
+pre$phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_hoang_da_tui_mat_gau_hoang_da_la_khi_nao <- as.factor(pre$phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_hoang_da_tui_mat_gau_hoang_da_la_khi_nao)
+pre$phan_3_phuong_phap_crosswise_1_ban_sinh_tu_thang_8_den_thang_12_2_ban_da_su_dung_mat_gau <- as.factor(pre$phan_3_phuong_phap_crosswise_1_ban_sinh_tu_thang_8_den_thang_12_2_ban_da_su_dung_mat_gau)
+pre$phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc <- as.factor(pre$phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc)
+pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua <- as.factor(pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua)
+pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua <- as.factor(pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua)
+pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua <- as.factor(pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua)
+pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua <- as.factor(pre$phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua)
+
+target <- c("Xã Quỳnh Thọ", "xã_quỳnh_thọ")
+pre_control <- pre %>% 
+  dplyr::filter(pre$phan_1_su_cho_phep_theo_dao_duc_ban_co_dong_y_tham_gia_cuoc_khao_sat_nay_khong == "Có") %>% 
+  dplyr::filter(interview_details_chon_xa_ban_dang_sinh_song %in% target) %>% 
+  dplyr::filter(phan_2_thong_tin_ca_nhan_ban_co_phai_la_nguoi_dan_xa_nay_khong == "Có") %>% 
+  mutate(bb_farm_last_year_num = recode(phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_nuoi_tui_mat_gau_nuoi_la_khi_nao,
+                                 "a1" = 1,
+                                 "b1" = 1,
+                                 "c1" = 0,
+                                 "e1" = 0,
+                                 "Hơn 10 năm trước" = 0,
+                                 "Không nhớ" = 0,
+                                 "Không sử dụng mật gấu nuôi" = 0,
+                                 "Trong vòng sáu tháng qua" = 1,
+                                 "Từ 1-5 năm trước" = 0,
+                                 "Từ 6-10 năm trước" = 0,
+                                 "Từ 6-12 tháng qua" = 1)) %>% 
+  mutate(bb_wild_last_year_num = recode(phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_hoang_da_tui_mat_gau_hoang_da_la_khi_nao,
+                                        "a2" = 1,
+                                        "b2" = 1,
+                                        "d2" = 0,
+                                        "Hơn 10 năm trước" = 0,
+                                        "Không nhớ" = 0,
+                                        "Không sử dụng mật gấu hoang dã" = 0,
+                                        "Từ 1-5 năm trước" = 0,
+                                        "Từ 6-10 năm trước" = 0)) %>% 
+  mutate(crosswise = recode(phan_3_phuong_phap_crosswise_1_ban_sinh_tu_thang_8_den_thang_12_2_ban_da_su_dung_mat_gau,
+                            "both" = 1,
+                            "Cả hai hoặc không câu trả lời nào của tôi là \"có\"" = 1,
+                            "Chỉ một câu trả lời của tôi là \"có\""= 0,
+                            "one" = 0)) %>% 
+  dplyr::filter(age <160) %>% 
+  mutate(belief_farmed_medicinal = fct_recode(phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc,
+                                          "3" = "Bình thường",
+                                          "4" = "Đồng ý" ,
+                                          "5" = "Hoàn toàn đồng ý",
+                                          NULL ="Không biết",
+                                          "2" = "Không đồng ý",
+                                          "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_wild_medicinal = fct_recode(phan_5_niem_tin_mat_gau_hoang_da_tui_mat_gau_hoang_da_co_gia_tri_y_hoc,
+                                              "3" = "Bình thường",
+                                              "4" = "Đồng ý" ,
+                                              "5" = "Hoàn toàn đồng ý",
+                                              NULL ="Không biết",
+                                              "2" = "Không đồng ý",
+                                              "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_buy_wild = fct_recode(phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_hoang_da_tui_mat_gau_hoang_da,
+                                            "3" = "Bình thường",
+                                            "4" = "Đồng ý" ,
+                                            "5" = "Hoàn toàn đồng ý",
+                                            NULL ="Không biết",
+                                            "2" = "Không đồng ý",
+                                            "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_buy_farm = fct_recode(phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_nuoi_tui_mat_gau_nuoi,
+                                      "3" = "Bình thường",
+                                      "4" = "Đồng ý" ,
+                                      "5" = "Hoàn toàn đồng ý",
+                                      NULL ="Không biết",
+                                      "2" = "Không đồng ý",
+                                      "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_give_respect = fct_recode(phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_ton_trong,
+                                      "3" = "Bình thường",
+                                      "4" = "Đồng ý" ,
+                                      "5" = "Hoàn toàn đồng ý",
+                                      NULL ="Không biết",
+                                      "2" = "Không đồng ý",
+                                      "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_give_care = fct_recode(phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_quan_tam,
+                                          "3" = "Bình thường",
+                                          "4" = "Đồng ý" ,
+                                          "5" = "Hoàn toàn đồng ý",
+                                          NULL ="Không biết",
+                                          "2" = "Không đồng ý",
+                                          "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_find_wild = fct_recode(phan_5_niem_tin_gau_thi_de_tim_thay_trong_tu_nhien,
+                                       "3" = "Bình thường",
+                                       "4" = "Đồng ý" ,
+                                       "5" = "Hoàn toàn đồng ý",
+                                       NULL ="Không biết",
+                                       "2" = "Không đồng ý",
+                                       "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_harm_wild = fct_recode(phan_5_niem_tin_su_dung_mat_gau_khong_gay_hai_cho_loai_gau_trong_tu_nhien,
+                                       "3" = "Bình thường",
+                                       "4" = "Đồng ý" ,
+                                       "5" = "Hoàn toàn đồng ý",
+                                       NULL ="Không biết",
+                                       "2" = "Không đồng ý",
+                                       "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(receive_bb = fct_recode(phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua,
+                                       "1" = "yes",
+                                       "0" = "no" ,
+                                       "1" = "Có",
+                                       "0" = "Không")) %>% 
+   mutate(give_bb = fct_recode(phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua,
+                                       "1" = "yes",
+                                       "0" = "no" ,
+                                       "1" = "Có",
+                                       "0" = "Không")) %>% 
+  mutate(time = 0, group = 0)
+
+treatment_target <- c("Xã Quỳnh Lương", "xã_quỳnh_lương")
+pre_treatment <- pre %>% 
+  dplyr::filter(pre$phan_1_su_cho_phep_theo_dao_duc_ban_co_dong_y_tham_gia_cuoc_khao_sat_nay_khong == "Có") %>%
+  dplyr::filter(interview_details_chon_xa_ban_dang_sinh_song %in% treatment_target) %>% 
+  dplyr::filter(phan_2_thong_tin_ca_nhan_ban_co_phai_la_nguoi_dan_xa_nay_khong == "Có") %>% 
+  mutate(bb_farm_last_year_num = recode(phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_nuoi_tui_mat_gau_nuoi_la_khi_nao,
+                                        "a1" = 1,
+                                        "b1" = 1,
+                                        "c1" = 0,
+                                        "e1" = 0,
+                                        "Hơn 10 năm trước" = 0,
+                                        "Không nhớ" = 0,
+                                        "Không sử dụng mật gấu nuôi" = 0,
+                                        "Trong vòng sáu tháng qua" = 1,
+                                        "Từ 1-5 năm trước" = 0,
+                                        "Từ 6-10 năm trước" = 0,
+                                        "Từ 6-12 tháng qua" = 1)) %>% 
+  mutate(bb_wild_last_year_num = recode(phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_hoang_da_tui_mat_gau_hoang_da_la_khi_nao,
+                                        "a2" = 1,
+                                        "b2" = 1,
+                                        "d2" = 0,
+                                        "Hơn 10 năm trước" = 0,
+                                        "Không nhớ" = 0,
+                                        "Không sử dụng mật gấu hoang dã" = 0,
+                                        "Từ 1-5 năm trước" = 0,
+                                        "Từ 6-10 năm trước" = 0)) %>% 
+  mutate(crosswise = recode(phan_3_phuong_phap_crosswise_1_ban_sinh_tu_thang_8_den_thang_12_2_ban_da_su_dung_mat_gau,
+                            "both" = 1,
+                            "Cả hai hoặc không câu trả lời nào của tôi là \"có\"" = 1,
+                            "Chỉ một câu trả lời của tôi là \"có\""= 0,
+                            "one" = 0)) %>% 
+  dplyr::filter(age <160) %>% 
+  mutate(belief_farmed_medicinal = fct_recode(phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc,
+                                              "3" = "Bình thường",
+                                              "4" = "Đồng ý" ,
+                                              "5" = "Hoàn toàn đồng ý",
+                                              NULL ="Không biết",
+                                              "2" = "Không đồng ý",
+                                              "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_wild_medicinal = fct_recode(phan_5_niem_tin_mat_gau_hoang_da_tui_mat_gau_hoang_da_co_gia_tri_y_hoc,
+                                              "3" = "Bình thường",
+                                              "4" = "Đồng ý" ,
+                                              "5" = "Hoàn toàn đồng ý",
+                                              NULL ="Không biết",
+                                              "2" = "Không đồng ý",
+                                              "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_buy_wild = fct_recode(phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_hoang_da_tui_mat_gau_hoang_da,
+                                      "3" = "Bình thường",
+                                      "4" = "Đồng ý" ,
+                                      "5" = "Hoàn toàn đồng ý",
+                                      NULL ="Không biết",
+                                      "2" = "Không đồng ý",
+                                      "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_buy_farm = fct_recode(phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_nuoi_tui_mat_gau_nuoi,
+                                      "3" = "Bình thường",
+                                      "4" = "Đồng ý" ,
+                                      "5" = "Hoàn toàn đồng ý",
+                                      NULL ="Không biết",
+                                      "2" = "Không đồng ý",
+                                      "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_give_respect = fct_recode(phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_ton_trong,
+                                          "3" = "Bình thường",
+                                          "4" = "Đồng ý" ,
+                                          "5" = "Hoàn toàn đồng ý",
+                                          NULL ="Không biết",
+                                          "2" = "Không đồng ý",
+                                          "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_give_care = fct_recode(phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_quan_tam,
+                                       "3" = "Bình thường",
+                                       "4" = "Đồng ý" ,
+                                       "5" = "Hoàn toàn đồng ý",
+                                       NULL ="Không biết",
+                                       "2" = "Không đồng ý",
+                                       "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_find_wild = fct_recode(phan_5_niem_tin_gau_thi_de_tim_thay_trong_tu_nhien,
+                                       "3" = "Bình thường",
+                                       "4" = "Đồng ý" ,
+                                       "5" = "Hoàn toàn đồng ý",
+                                       NULL ="Không biết",
+                                       "2" = "Không đồng ý",
+                                       "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(belief_harm_wild = fct_recode(phan_5_niem_tin_su_dung_mat_gau_khong_gay_hai_cho_loai_gau_trong_tu_nhien,
+                                       "3" = "Bình thường",
+                                       "4" = "Đồng ý" ,
+                                       "5" = "Hoàn toàn đồng ý",
+                                       NULL ="Không biết",
+                                       "2" = "Không đồng ý",
+                                       "1" = "Hoàn toàn không đồng ý")) %>% 
+  mutate(receive_bb = fct_recode(phan_4_su_dung_mat_gau_ban_da_bao_gio_nhan_duoc_mon_qua_la_mat_gau_tui_mat_gau_tu_ai_do_chua,
+                               "1" = "yes",
+                               "0" = "no" ,
+                               "1" = "Có",
+                               "0" = "Không")) %>% 
+  mutate(give_bb = fct_recode(phan_4_su_dung_mat_gau_ban_da_bao_gio_tang_mat_gau_tui_mat_gau_cho_ai_do_chua,
+                               "1" = "yes",
+                               "0" = "no" ,
+                               "1" = "Có",
+                               "0" = "Không")) %>% 
+  mutate(time = 0, group = 1)
+
+#Post
+post$select_which_commune_you_are_in <- as.factor(post$select_which_commune_you_are_in)
+post$when_was_the_most_recent_time_you_used_farmed_bear_bile_farmed_gallbladder <- as.factor(post$when_was_the_most_recent_time_you_used_farmed_bear_bile_farmed_gallbladder)
+post$when_was_the_most_recent_time_you_used_wild_bear_bile_wild_gallbladder <- as.factor(post$when_was_the_most_recent_time_you_used_wild_bear_bile_wild_gallbladder)
+post$x1_you_were_born_between_august_and_december_2_you_have_used_bear_bile <- as.factor(post$x1_you_were_born_between_august_and_december_2_you_have_used_bear_bile)
+post$have_you_ever_received_a_gift_of_bear_bile_bear_gallbladder_from_someone_as_a_gift <- as.factor(post$have_you_ever_received_a_gift_of_bear_bile_bear_gallbladder_from_someone_as_a_gift)
+post$have_you_ever_given_bear_bile_bear_gallbladder_to_someone_as_a_gift <- as.factor(post$have_you_ever_given_bear_bile_bear_gallbladder_to_someone_as_a_gift)
+post$have_you_ever_received_a_gift_of_bear_bile_bear_gallbladder_from_someone_as_a_gift <- as.factor(post$have_you_ever_received_a_gift_of_bear_bile_bear_gallbladder_from_someone_as_a_gift)
+
+post_control <- post %>% 
+  dplyr::filter(post$do_you_agree_to_participate_in_this_survey == "Yes") %>% 
+  dplyr::filter(select_which_commune_you_are_in == "Xã Quỳnh Thọ") %>% 
+  dplyr::filter(is.na(if_so_when_did_you_last_live_in_this_commune_can_estimate_the_time) | year(if_so_when_did_you_last_live_in_this_commune_can_estimate_the_time) >= 2023) %>% 
+  mutate(bb_farm_last_year_num = recode(when_was_the_most_recent_time_you_used_farmed_bear_bile_farmed_gallbladder,
+                                        "Between 1-5 years ago" = 0,
+                                        "Between 6-10 years ago" = 0,
+                                        "Between the last 6-12 months" = 1,
+                                        "Don't remember" = 0,
+                                        "More than 10 years ago" = 0,
+                                        "Within the last six months" = 1)) %>% 
+  mutate(crosswise = recode(x1_you_were_born_between_august_and_december_2_you_have_used_bear_bile,
+                            "Both or none of my answers are \"Yes\"." = 1,
+                            "Only one of my answers is \"Yes\"." = 0)) %>% 
+  dplyr::filter(age <160 & age >18) %>% 
+  mutate(belief_farmed_medicinal = fct_recode(farmed_bear_bile_has_medicinal_value,
+                                              "3" = "Neutral",
+                                              "4" = "Agree" ,
+                                              "5" = "Strongly agree",
+                                              NULL ="I don't know",
+                                              "2" = "Disagree",
+                                              "1" = "Strongly disagree")) %>% 
+  mutate(belief_wild_medicinal = fct_recode(wild_bear_bile_bear_gallbladder_has_medicinal_value,
+                                              "3" = "Neutral",
+                                              "4" = "Agree" ,
+                                              "5" = "Strongly agree",
+                                              NULL ="I don't know",
+                                              "2" = "Disagree",
+                                              "1" = "Strongly disagree")) %>% 
+  mutate(belief_buy_wild = fct_recode(it_is_easy_to_find_places_to_buy_wild_bear_bile_bear_gallbladder,
+                                            "3" = "Neutral",
+                                            "4" = "Agree" ,
+                                            "5" = "Strongly agree",
+                                            NULL ="I don't know",
+                                            "2" = "Disagree",
+                                            "1" = "Strongly disagree")) %>% 
+  mutate(belief_buy_farm = fct_recode(it_is_easy_to_find_places_to_buy_farmed_bear_bile_bear_gallbladder,
+                                      "3" = "Neutral",
+                                      "4" = "Agree" ,
+                                      "5" = "Strongly agree",
+                                      NULL ="I don't know",
+                                      "2" = "Disagree",
+                                      "1" = "Strongly disagree")) %>% 
+  mutate(belief_give_respect = fct_recode(a_gift_of_bear_bile_shows_respect,
+                                      "3" = "Neutral",
+                                      "4" = "Agree" ,
+                                      "5" = "Strongly agree",
+                                      NULL ="I don't know",
+                                      "2" = "Disagree",
+                                      "1" = "Strongly disagree")) %>% 
+  mutate(belief_give_care = fct_recode(a_gift_of_bear_bile_shows_caring,
+                                          "3" = "Neutral",
+                                          "4" = "Agree" ,
+                                          "5" = "Strongly agree",
+                                          NULL ="I don't know",
+                                          "2" = "Disagree",
+                                          "1" = "Strongly disagree")) %>% 
+  mutate(belief_find_wild = fct_recode(bears_are_common_to_find_in_the_wild,
+                                       "3" = "Neutral",
+                                       "4" = "Agree" ,
+                                       "5" = "Strongly agree",
+                                       NULL ="I don't know",
+                                       "2" = "Disagree",
+                                       "1" = "Strongly disagree")) %>% 
+  mutate(belief_harm_wild = fct_recode(using_bear_bile_does_not_harm_bears_in_the_wild,
+                                       "3" = "Neutral",
+                                       "4" = "Agree" ,
+                                       "5" = "Strongly agree",
+                                       NULL ="I don't know",
+                                       "2" = "Disagree",
+                                       "1" = "Strongly disagree")) %>% 
+  mutate(receive_bb = fct_recode(have_you_ever_received_a_gift_of_bear_bile_bear_gallbladder_from_someone_as_a_gift,
+                               "1" = "Yes",
+                               "0" = "No")) %>% 
+  mutate(give_bb = fct_recode(have_you_ever_given_bear_bile_bear_gallbladder_to_someone_as_a_gift,
+                               "1" = "Yes",
+                               "0" = "No")) %>% 
+  mutate(time = 1, group = 0)
+
+post_treatment <- post %>% 
+  dplyr::filter(post$do_you_agree_to_participate_in_this_survey == "Yes") %>% 
+  dplyr::filter(select_which_commune_you_are_in == "Xã Quỳnh Lương") %>% 
+  dplyr::filter(is.na(if_so_when_did_you_last_live_in_this_commune_can_estimate_the_time) | year(if_so_when_did_you_last_live_in_this_commune_can_estimate_the_time) >= 2023) %>% 
+  mutate(bb_farm_last_year_num = recode(when_was_the_most_recent_time_you_used_farmed_bear_bile_farmed_gallbladder,
+                                        "Between 1-5 years ago" = 0,
+                                        "Between 6-10 years ago" = 0,
+                                        "Between the last 6-12 months" = 1,
+                                        "Don't remember" = 0,
+                                        "More than 10 years ago" = 0,
+                                        "Within the last six months" = 1)) %>% 
+  mutate(crosswise = recode(x1_you_were_born_between_august_and_december_2_you_have_used_bear_bile,
+                            "Both or none of my answers are \"Yes\"." = 1,
+                            "Only one of my answers is \"Yes\"." = 0)) %>% 
+  dplyr::filter(age <150 & age >18) %>% 
+  mutate(belief_farmed_medicinal = fct_recode(farmed_bear_bile_has_medicinal_value,
+                                              "3" = "Neutral",
+                                              "4" = "Agree" ,
+                                              "5" = "Strongly agree",
+                                              NULL ="I don't know",
+                                              "2" = "Disagree",
+                                              "1" = "Strongly disagree")) %>% 
+  mutate(belief_wild_medicinal = fct_recode(wild_bear_bile_bear_gallbladder_has_medicinal_value,
+                                              "3" = "Neutral",
+                                              "4" = "Agree" ,
+                                              "5" = "Strongly agree",
+                                              NULL ="I don't know",
+                                              "2" = "Disagree",
+                                              "1" = "Strongly disagree")) %>% 
+  mutate(belief_buy_wild = fct_recode(it_is_easy_to_find_places_to_buy_wild_bear_bile_bear_gallbladder,
+                                      "3" = "Neutral",
+                                      "4" = "Agree" ,
+                                      "5" = "Strongly agree",
+                                      NULL ="I don't know",
+                                      "2" = "Disagree",
+                                      "1" = "Strongly disagree")) %>% 
+  mutate(belief_buy_farm = fct_recode(it_is_easy_to_find_places_to_buy_farmed_bear_bile_bear_gallbladder,
+                                      "3" = "Neutral",
+                                      "4" = "Agree" ,
+                                      "5" = "Strongly agree",
+                                      NULL ="I don't know",
+                                      "2" = "Disagree",
+                                      "1" = "Strongly disagree")) %>% 
+  mutate(belief_give_respect = fct_recode(a_gift_of_bear_bile_shows_respect,
+                                          "3" = "Neutral",
+                                          "4" = "Agree" ,
+                                          "5" = "Strongly agree",
+                                          NULL ="I don't know",
+                                          "2" = "Disagree",
+                                          "1" = "Strongly disagree")) %>% 
+  mutate(belief_give_care = fct_recode(a_gift_of_bear_bile_shows_caring,
+                                       "3" = "Neutral",
+                                       "4" = "Agree" ,
+                                       "5" = "Strongly agree",
+                                       NULL ="I don't know",
+                                       "2" = "Disagree",
+                                       "1" = "Strongly disagree")) %>% 
+  mutate(belief_find_wild = fct_recode(bears_are_common_to_find_in_the_wild,
+                                       "3" = "Neutral",
+                                       "4" = "Agree" ,
+                                       "5" = "Strongly agree",
+                                       NULL ="I don't know",
+                                       "2" = "Disagree",
+                                       "1" = "Strongly disagree")) %>% 
+  mutate(belief_harm_wild = fct_recode(using_bear_bile_does_not_harm_bears_in_the_wild,
+                                       "3" = "Neutral",
+                                       "4" = "Agree" ,
+                                       "5" = "Strongly agree",
+                                       NULL ="I don't know",
+                                       "2" = "Disagree",
+                                       "1" = "Strongly disagree")) %>% 
+  mutate(receive_bb = fct_recode(have_you_ever_received_a_gift_of_bear_bile_bear_gallbladder_from_someone_as_a_gift,
+                               "1" = "Yes",
+                               "0" = "No")) %>% 
+  mutate(give_bb = fct_recode(have_you_ever_given_bear_bile_bear_gallbladder_to_someone_as_a_gift,
+                               "1" = "Yes",
+                               "0" = "No")) %>% 
+  mutate(time = 1, group = 1)
+
+```
+
+## Combining data
+
+```{r}
+pre_control <- pre_control %>% 
+  rename(medicine_used = phan_2_thong_tin_ca_nhan_ban_da_su_dung_hinh_thuc_cham_soc_y_te_nao_trong_12_thang_qua_danh_vao_tat_ca_su_lua_chon_phu_hop)
+
+pre_treatment <- pre_treatment %>% 
+  rename(medicine_used = phan_2_thong_tin_ca_nhan_ban_da_su_dung_hinh_thuc_cham_soc_y_te_nao_trong_12_thang_qua_danh_vao_tat_ca_su_lua_chon_phu_hop)
+
+post_control <- post_control %>% 
+  rename(medicine_used = which_types_of_medical_care_have_you_used_in_the_last_12_months_mark_all_that_apply)
+  
+post_treatment <- post_treatment %>% 
+  rename(medicine_used = which_types_of_medical_care_have_you_used_in_the_last_12_months_mark_all_that_apply)
+
+pre_control <- pre_control %>% 
+  rename(farmed_medicinal = phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc)
+pre_treatment <- pre_treatment %>% 
+  rename(farmed_medicinal = phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc)
+post_control <- post_control %>% 
+  rename(farmed_medicinal = farmed_bear_bile_has_medicinal_value)
+post_treatment <- post_treatment %>% 
+  rename(farmed_medicinal = farmed_bear_bile_has_medicinal_value)
+
+pre_control <- pre_control %>% 
+  rename(find_wild = phan_5_niem_tin_gau_thi_de_tim_thay_trong_tu_nhien)
+pre_treatment <- pre_treatment %>% 
+  rename(find_wild = phan_5_niem_tin_gau_thi_de_tim_thay_trong_tu_nhien)
+post_control <- post_control %>% 
+  rename(find_wild = bears_are_common_to_find_in_the_wild)
+post_treatment <- post_treatment %>% 
+  rename(find_wild = bears_are_common_to_find_in_the_wild)
+
+#bb use
+pre_control$bb_farm_last_year_num[is.na(pre_control$bb_farm_last_year_num)] <- 0
+pre_treatment$bb_farm_last_year_num[is.na(pre_treatment$bb_farm_last_year_num)] <- 0
+post_control$bb_farm_last_year_num[is.na(post_control$bb_farm_last_year_num)] <- 0
+post_treatment$bb_farm_last_year_num[is.na(post_treatment$bb_farm_last_year_num)] <- 0
+
+#subset datasets prior to combination
+pre_control_sub <- pre_control %>% 
+  dplyr::select(group, time, age, medicine_used, gender, farmed_medicinal, find_wild, give_bb, receive_bb, bb_farm_last_year_num, belief_buy_wild, belief_buy_farm, belief_give_respect, belief_give_care, belief_harm_wild)
+pre_treatment_sub <- pre_treatment %>% 
+  dplyr::select(group, time, age, medicine_used, gender, farmed_medicinal, find_wild, give_bb, receive_bb, bb_farm_last_year_num, belief_buy_wild, belief_buy_farm, belief_give_respect, belief_give_care, belief_harm_wild)
+post_control_sub <- post_control %>% 
+  dplyr::select(group, time, age, medicine_used, gender, farmed_medicinal, find_wild, give_bb, receive_bb, bb_farm_last_year_num, belief_buy_wild, belief_buy_farm, belief_give_respect, belief_give_care, belief_harm_wild)
+post_treatment_sub <- post_treatment %>% 
+  dplyr::select(group, time, age, medicine_used, gender, farmed_medicinal, find_wild, give_bb, receive_bb, bb_farm_last_year_num, belief_buy_wild, belief_buy_farm, belief_give_respect, belief_give_care, belief_harm_wild)
+
+#combine to one master dataset
+df_combined <- rbind(pre_control_sub, pre_treatment_sub, post_control_sub, post_treatment_sub)
+
+```
+
+## Demographics
+
+```{r}
+#Age
+range(pre_control$age) #21 97
+median(pre_control$age) #53
+mean(pre_control$age) #53.3
+
+range(pre_treatment$age) #22 95
+median(pre_treatment$age) #45
+mean(pre_treatment$age) #46.8
+
+range(post_control$age) #22 89
+median(post_control$age) #44
+mean(post_control$age) #45.1
+
+range(post_treatment$age) #20 85
+median(post_treatment$age) #43
+mean(post_treatment$age) #44.3
+
+#Gender balance: women
+mean(pre_control$gender) #43.1%
+mean(pre_treatment$gender) #43
+mean(post_control$gender) #51.8
+mean(post_treatment$gender) #49.8
+
+#Highest education level
+table(pre_control$phan_2_thong_tin_ca_nhan_trinh_do_hoc_van_cao_nhat_ma_ban_da_hoan_thanh_la_gi)
+table(pre_treatment$phan_2_thong_tin_ca_nhan_trinh_do_hoc_van_cao_nhat_ma_ban_da_hoan_thanh_la_gi)
+table(post_control$what_is_the_highest_level_of_education_you_have_completed)
+table(post_treatment$what_is_the_highest_level_of_education_you_have_completed)
+
+#Ethnicity
+table(pre_control$phan_2_thong_tin_ca_nhan_ban_la_nguoi_dan_toc_nao)
+table(pre_treatment$phan_2_thong_tin_ca_nhan_ban_la_nguoi_dan_toc_nao)
+table(post_control$what_is_your_ethnicity)
+table(post_treatment$what_is_your_ethnicity)
+
+#Religion
+table(pre_control$phan_2_thong_tin_ca_nhan_ban_theo_ton_giao_nao)
+table(pre_treatment$phan_2_thong_tin_ca_nhan_ban_theo_ton_giao_nao)
+table(post_control$what_is_your_religion)
+table(post_treatment$what_is_your_religion)
+
+#Medicine used
+table(pre_control$phan_2_thong_tin_ca_nhan_ban_da_su_dung_hinh_thuc_cham_soc_y_te_nao_trong_12_thang_qua_danh_vao_tat_ca_su_lua_chon_phu_hop)
+table(pre_treatment$phan_2_thong_tin_ca_nhan_ban_da_su_dung_hinh_thuc_cham_soc_y_te_nao_trong_12_thang_qua_danh_vao_tat_ca_su_lua_chon_phu_hop)
+table(post_control$which_types_of_medical_care_have_you_used_in_the_last_12_months_mark_all_that_apply)
+table(post_treatment$which_types_of_medical_care_have_you_used_in_the_last_12_months_mark_all_that_apply)
+```
+
+## Beliefs
+
+```{r}
+#Farmed bear bile/gallbladder has medicinal value
+pre_control$belief_farmed_medicinal <- as.numeric(pre_control$belief_farmed_medicinal)
+belief_vector <- pre_control$belief_farmed_medicinal
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+pre_treatment$belief_farmed_medicinal <- as.numeric(pre_treatment$belief_farmed_medicinal)
+belief_vector <- pre_treatment$belief_farmed_medicinal
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_control$belief_farmed_medicinal <- as.numeric(post_control$belief_farmed_medicinal)
+belief_vector <- post_control$belief_farmed_medicinal
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_treatment$belief_farmed_medicinal <- as.numeric(post_treatment$belief_farmed_medicinal)
+belief_vector <- post_treatment$belief_farmed_medicinal
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+#Wild bear bile/gallbladder has medicinal value
+pre_control$belief_wild_medicinal <- as.numeric(pre_control$belief_wild_medicinal)
+belief_vector <- pre_control$belief_wild_medicinal
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+pre_treatment$belief_wild_medicinal <- as.numeric(pre_treatment$belief_wild_medicinal)
+belief_vector <- pre_treatment$belief_wild_medicinal
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_control$belief_wild_medicinal <- as.numeric(post_control$belief_wild_medicinal)
+belief_vector <- post_control$belief_wild_medicinal
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_treatment$belief_wild_medicinal <- as.numeric(post_treatment$belief_wild_medicinal)
+belief_vector <- post_treatment$belief_wild_medicinal
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+#It is very easy to find where to buy wild bear bile / wild bear gall bladder
+pre_control$belief_buy_wild <- as.numeric(pre_control$belief_buy_wild)
+belief_vector <- pre_control$belief_buy_wild
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+pre_treatment$belief_buy_wild <- as.numeric(pre_treatment$belief_buy_wild)
+belief_vector <- pre_treatment$belief_buy_wild
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_control$belief_buy_wild <- as.numeric(post_control$belief_buy_wild)
+belief_vector <- post_control$belief_buy_wild
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_treatment$belief_buy_wild <- as.numeric(post_treatment$belief_buy_wild)
+belief_vector <- post_treatment$belief_buy_wild
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+#It is very easy to find a place to buy farmed bear bile / farmed bear gall bladder
+pre_control$belief_buy_farm <- as.numeric(pre_control$belief_buy_farm)
+belief_vector <- pre_control$belief_buy_farm
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+pre_treatment$belief_buy_farm <- as.numeric(pre_treatment$belief_buy_farm)
+belief_vector <- pre_treatment$belief_buy_farm
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_control$belief_buy_farm <- as.numeric(post_control$belief_buy_farm)
+belief_vector <- post_control$belief_buy_farm
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_treatment$belief_buy_farm <- as.numeric(post_treatment$belief_buy_farm)
+belief_vector <- post_treatment$belief_buy_farm
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+#Bear bile is a gift of respect.
+pre_control$belief_give_respect <- as.numeric(pre_control$belief_give_respect)
+belief_vector <- pre_control$belief_give_respect
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+pre_treatment$belief_give_respect <- as.numeric(pre_treatment$belief_give_respect)
+belief_vector <- pre_treatment$belief_give_respect
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_control$belief_give_respect <- as.numeric(post_control$belief_give_respect)
+belief_vector <- post_control$belief_give_respect
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_treatment$belief_give_respect <- as.numeric(post_treatment$belief_give_respect)
+belief_vector <- post_treatment$belief_give_respect
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+#Bear bile is a gift that shows care.
+pre_control$belief_give_care <- as.numeric(pre_control$belief_give_care)
+belief_vector <- pre_control$belief_give_care
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+pre_treatment$belief_give_care <- as.numeric(pre_treatment$belief_give_care)
+belief_vector <- pre_treatment$belief_give_care
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_control$belief_give_care <- as.numeric(post_control$belief_give_care)
+belief_vector <- post_control$belief_give_care
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_treatment$belief_give_care <- as.numeric(post_treatment$belief_give_care)
+belief_vector <- post_treatment$belief_give_care
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+#Bears are easy to find in the wild.
+pre_control$belief_find_wild <- as.numeric(pre_control$belief_find_wild)
+belief_vector <- pre_control$belief_find_wild
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+pre_treatment$belief_find_wild <- as.numeric(pre_treatment$belief_find_wild)
+belief_vector <- pre_treatment$belief_find_wild
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_control$belief_find_wild <- as.numeric(post_control$belief_find_wild)
+belief_vector <- post_control$belief_find_wild
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_treatment$belief_find_wild <- as.numeric(post_treatment$belief_find_wild)
+belief_vector <- post_treatment$belief_find_wild
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+#Using bear bile does not harm bears in the wild.
+
+post_control$belief_harm_wild <- as.numeric(post_control$belief_harm_wild)
+belief_vector <- post_control$belief_harm_wild
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+
+post_treatment$belief_harm_wild <- as.numeric(post_treatment$belief_harm_wild)
+belief_vector <- post_treatment$belief_harm_wild
+belief_vector <- na.omit(belief_vector)
+gmodels::ci(belief_vector)
+```
+
+## Beliefs: Don't know
+
+```{r}
+#Farmed bear bile has medicinal value
+table(pre_control$phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc)
+152/348
+table(pre_treatment$phan_5_niem_tin_mat_gau_nuoi_co_gia_tri_y_hoc)
+165/419
+table(post_control$farmed_bear_bile_has_medicinal_value)
+61/353
+table(post_treatment$farmed_bear_bile_has_medicinal_value)
+123/570
+
+#Wild bear bile has medicinal value
+table(pre_control$phan_5_niem_tin_mat_gau_hoang_da_tui_mat_gau_hoang_da_co_gia_tri_y_hoc)
+148/348
+table(pre_treatment$phan_5_niem_tin_mat_gau_hoang_da_tui_mat_gau_hoang_da_co_gia_tri_y_hoc)
+191/419
+table(post_control$wild_bear_bile_bear_gallbladder_has_medicinal_value)
+66/353
+table(post_treatment$wild_bear_bile_bear_gallbladder_has_medicinal_value)
+144/570
+
+#It is very easy to find where to buy wild bear bile / wild bear gall bladder
+table(pre_control$phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_hoang_da_tui_mat_gau_hoang_da)
+268/348
+table(pre_treatment$phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_hoang_da_tui_mat_gau_hoang_da)
+269/419
+table(post_control$it_is_easy_to_find_places_to_buy_wild_bear_bile_bear_gallbladder)
+100/353
+table(post_treatment$it_is_easy_to_find_places_to_buy_wild_bear_bile_bear_gallbladder)
+163/570
+
+#It is very easy to find a place to buy farmed bear bile / farmed bear gall bladder
+table(pre_control$phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_nuoi_tui_mat_gau_nuoi)
+197/348
+table(pre_treatment$phan_5_niem_tin_rat_de_tim_noi_mua_mat_gau_nuoi_tui_mat_gau_nuoi)
+174/419
+table(post_control$it_is_easy_to_find_places_to_buy_farmed_bear_bile_bear_gallbladder)
+81/353
+table(post_treatment$it_is_easy_to_find_places_to_buy_farmed_bear_bile_bear_gallbladder)
+135/570
+table(pre_control$phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_ton_trong)
+119/348
+table(pre_treatment$phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_ton_trong)
+147/419
+table(post_control$a_gift_of_bear_bile_shows_respect)
+89/353
+table(post_treatment$a_gift_of_bear_bile_shows_respect)
+148/570
+table(pre_control$phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_quan_tam)
+117/348
+table(pre_treatment$phan_5_niem_tin_mat_gau_la_mot_mon_qua_the_hien_su_quan_tam)
+138/419
+table(post_control$a_gift_of_bear_bile_shows_caring)
+65/353
+table(post_treatment$a_gift_of_bear_bile_shows_caring)
+96/570
+table(pre_control$phan_5_niem_tin_gau_thi_de_tim_thay_trong_tu_nhien)
+243/348
+table(pre_treatment$phan_5_niem_tin_gau_thi_de_tim_thay_trong_tu_nhien)
+235/419
+table(post_control$bears_are_common_to_find_in_the_wild)
+53/353
+table(post_treatment$bears_are_common_to_find_in_the_wild)
+87/570
+table(pre_control$phan_5_niem_tin_su_dung_mat_gau_khong_gay_hai_cho_loai_gau_trong_tu_nhien)
+208/348
+table(pre_treatment$phan_5_niem_tin_su_dung_mat_gau_khong_gay_hai_cho_loai_gau_trong_tu_nhien)
+206/419
+table(post_control$using_bear_bile_does_not_harm_bears_in_the_wild)
+94/353
+table(post_treatment$using_bear_bile_does_not_harm_bears_in_the_wild)
+109/570
+```
+
+##Regression model of don't know resposnse
+
+```{r}
+
+```
+
+## Beliefs Graph
+
+```{r}
+beliefs <- read_excel("2025_dr-campaign-beliefs-ci-vietnam.xlsx")
+beliefs <- janitor::clean_names(beliefs)
+
+beliefs$time_group <- factor(beliefs$time_group, levels = c("Pre_Control", "Post_Control", "Pre_Treatment", "Post_Treatment"))
+
+ggplot(beliefs, aes(x=time_group, y=estimate, 
+                      colour=time_group)) + 
+  geom_errorbar(aes(ymin=lower_ci, 
+                    ymax=upper_ci), 
+                width=.1, size = 1.5) +
+  geom_point(size = 4) +
+  theme_minimal() +
+  theme(text = element_text(size = 15),
+        axis.text.x = element_text(size = 10),
+        axis.title.x = element_blank(),
+        panel.background = element_rect(fill = "gray97"),
+        legend.title=element_blank(),
+        plot.title = element_text(size = 15),
+        legend.position = "none") +
+  scale_y_continuous(limits = c(0, 5)) +
+  scale_color_poke(pokemon = 'Tangela', spread = 5) +
+  geom_hline(yintercept = 0, linetype="dotted", 
+             color = "black", size=1.5) +
+  facet_wrap(~belief) 
+  #ylab("Mean") +
+  #ggtitle("Use of farmed bear bile within the past twelve months in Quynh Luu District, Vietnam")
+
+```
+
+## Beliefs Table
+
+```{r}
+# Calculate the magnitude of change for highlighting
+df_changes <- df %>%
+  group_by(Belief) %>%
+  summarise(
+    control_change = abs(Percent[Time_Group == "Post_Control"] - Percent[Time_Group == "Pre_Control"]),
+    treatment_change = abs(Percent[Time_Group == "Post_Treatment"] - Percent[Time_Group == "Pre_Treatment"]),
+    .groups = 'drop'
+  ) %>%
+  mutate(
+    max_change = pmax(control_change, treatment_change),
+    highlight_level = case_when(
+      max_change >= 30 ~ "high",
+      max_change >= 15 ~ "medium", 
+      TRUE ~ "low"
+    )
+  )
+
+# Add highlighting info back to main data
+df_with_highlight <- df %>%
+  left_join(df_changes %>% select(Belief, highlight_level), by = "Belief")
+
+# Create the table using gt
+table <- df_with_highlight %>%
+  select(Belief, Time, Group, Time_Group, Percent) %>%
+  gt() %>%
+  
+  # Add title and subtitle
+  tab_header(
+    title = "Campaign Effects on Bear Bile Beliefs",
+    subtitle = "Percentage agreement by time period and group (highlighted rows show largest changes)"
+  ) %>%
+  
+  # Format column names
+  cols_label(
+    Belief = "Belief Statement",
+    Time = "Time Period", 
+    Group = "Group",
+    Time_Group = "Time × Group",
+    Percent = "Percent (%)"
+  ) %>%
+  
+  # Format the percent column
+  fmt_number(
+    columns = Percent,
+    decimals = 1,
+    suffixing = TRUE
+  ) %>%
+  
+  # Add highlighting based on change magnitude
+  tab_style(
+    style = list(
+      cell_fill(color = "#ffeb3b"),  # Yellow for high changes
+      cell_text(weight = "bold")
+    ),
+    locations = cells_body(
+      rows = df_with_highlight$highlight_level == "high"
+    )
+  ) %>%
+  
+  tab_style(
+    style = list(
+      cell_fill(color = "#fff9c4")  # Light yellow for medium changes
+    ),
+    locations = cells_body(
+      rows = df_with_highlight$highlight_level == "medium"
+    )
+  ) %>%
+  
+  # Style the header
+  tab_style(
+    style = list(
+      cell_text(weight = "bold"),
+      cell_fill(color = "#f5f5f5")
+    ),
+    locations = cells_column_labels()
+  ) %>%
+  
+  # Add alternating row colors for readability
+  opt_row_striping() %>%
+  
+  # Add footnote explaining highlighting
+  tab_footnote(
+    footnote = "Dark yellow highlighting indicates beliefs with changes ≥30%; light yellow indicates changes ≥15%",
+    locations = cells_title(groups = "subtitle")
+  )
+
+# Print the table
+print(table)
+
+
+```
+
+## Confidence intervals of direct estimates for last year: farmed bile
+
+```{r}
+
+gmodels::ci(pre_control$bb_farm_last_year_num)
+
+gmodels::ci(pre_treatment$bb_farm_last_year_num)
+
+gmodels::ci(post_control$bb_farm_last_year_num)
+
+gmodels::ci(post_treatment$bb_farm_last_year_num)
+
+#Graph
+farm_bile <- read_excel("2025_dr-vietnam-direct-estimate-past-year-farmed.xlsx")
+farm_bile <- janitor::clean_names(farm_bile)
+farm_bile$time <- factor(farm_bile$time, levels = c("Pre (2022)", "Post (2025)"))
+
+ggplot(farm_bile, aes(x=group, y=estimate, 
+                      colour=time)) + 
+  geom_errorbar(aes(ymin=lower_ci, 
+                    ymax=upper_ci), 
+                width=.1, size = 1.5) +
+  geom_point(size = 4) +
+  theme_minimal() +
+  theme(text = element_text(size = 20),
+        axis.text.x = element_text(size = 20),
+        axis.title.x = element_blank(),
+        panel.background = element_rect(fill = "gray97"),
+        legend.title=element_blank(),
+        plot.title = element_text(size = 15),
+        legend.position = "bottom") +
+  scale_y_continuous(limits = c(0, 20)) +
+  scale_color_poke(pokemon = 'Tangela', spread = 5) +
+  geom_hline(yintercept = 0, linetype="dotted", 
+             color = "black", size=1.5) +
+  #facet_wrap(~group) +
+  ylab("Prevalence Estimate (%)") +
+  ggtitle("Use of farmed bear bile within the past twelve months in Quynh Luu District, Vietnam")
+
+####Confidence intervals of direct estimates for last year: wild bile
+pre_control$bb_wild_last_year_num[is.na(pre_control$bb_wild_last_year_num)] <- 0
+gmodels::ci(pre_control$bb_wild_last_year_num)
+
+pre_treatment$bb_wild_last_year_num[is.na(pre_control$bb_wild_last_year_num)] <- 0
+gmodels::ci(pre_treatment$bb_wild_last_year_num)
+#NONE for post
+```
+
+## Crosswise Method
+
+```{r}
+lambda_pc <- mean(pre_control$crosswise) 
+lambda_pt <- mean(pre_treatment$crosswise) 
+lambda_post_control <- mean(post_control$crosswise) 
+lambda_post_treatment <- mean(post_treatment$crosswise) 
+
+p = 0.42 #might be slightly higher than estimated distribution
+
+#formula
+###pre-control
+pi_pc <- (lambda_pc - (1 - p)) / (2 * p - 1) #where lambda is response of yes, p is the probability of the non-sensitive question
+pi_pt <- (lambda_pt - (1 - p)) / (2 * p - 1)
+pi_post_control <- (lambda_post_control - (1 - p)) / (2 * p - 1)
+pi_post_treatment <- (lambda_post_treatment - (1 - p)) / (2 * p - 1)
+```
+
+## Switching
+
+```{r}
+#herbal medicine
+table(post_control$have_you_considered_switching_to_herbal_medicine_instead_of_farmed_or_wild_bear_bile) #need to doublecheck that these are bb users
+#57.9% in control considered switching
+table1 <- post_control %>%
+  select(why_have_you_considered_switching_to_herbal_medicine_i_can_access_it_easily, why_have_you_considered_switching_to_herbal_medicine_i_dont_know, why_have_you_considered_switching_to_herbal_medicine_it_works, why_have_you_considered_switching_to_herbal_medicine_someone_recommended_it_to_me, why_have_you_considered_switching_to_herbal_medicine_i_can_access_it_easily, why_have_you_considered_switching_to_herbal_medicine_i_ve_seen_or_heard_about_it_over_media_posters_in_my_community_tv_radio_facebook, why_have_you_considered_switching_to_herbal_medicine_its_affordable, why_have_you_considered_switching_to_herbal_medicine_other, why_have_you_considered_switching_to_herbal_medicine_someone_gave_it_to_me) %>%     # choose the numeric columns you want to sum
+  summarise(across(everything(), sum, na.rm = TRUE))
+#someone recommended it to me is most popular at 33%
+
+table(post_treatment$have_you_considered_switching_to_herbal_medicine_instead_of_farmed_or_wild_bear_bile)
+#100%
+table2 <- post_treatment %>%
+  select(why_have_you_considered_switching_to_herbal_medicine_i_can_access_it_easily, why_have_you_considered_switching_to_herbal_medicine_i_dont_know, why_have_you_considered_switching_to_herbal_medicine_it_works, why_have_you_considered_switching_to_herbal_medicine_someone_recommended_it_to_me, why_have_you_considered_switching_to_herbal_medicine_i_can_access_it_easily, why_have_you_considered_switching_to_herbal_medicine_i_ve_seen_or_heard_about_it_over_media_posters_in_my_community_tv_radio_facebook, why_have_you_considered_switching_to_herbal_medicine_its_affordable, why_have_you_considered_switching_to_herbal_medicine_other, why_have_you_considered_switching_to_herbal_medicine_someone_gave_it_to_me) %>%     # choose the numeric columns you want to sum
+  summarise(across(everything(), sum, na.rm = TRUE))
+#someone recommended it is again most popular at 50% of people
+
+#synthetic bear bile
+table(post_control$have_you_considered_switching_to_synthetic_bear_bile_instead_of_farmed_or_wild_bear_bile)
+# #No Yes 
+#  18   1
+table3 <- post_control %>%
+  select(why_have_you_considered_switching_i_can_access_it_easily, why_have_you_considered_switching_it_works, why_have_you_considered_switching_someone_recommended_it_to_me, why_have_you_considered_switching_i_dont_know, why_have_you_considered_switching_i_ve_seen_or_heard_about_it_over_media_posters_in_my_community_tv_radio_facebook, why_have_you_considered_switching_its_affordable, why_have_you_considered_switching_someone_gave_it_to_me, why_have_you_considered_switching_other) %>%     # choose the numeric columns you want to sum
+  summarise(across(everything(), sum, na.rm = TRUE))
+#1/1, "I can access it easily"
+
+table(post_treatment$have_you_considered_switching_to_synthetic_bear_bile_instead_of_farmed_or_wild_bear_bile)
+# #No Yes 
+#   3   1
+table4 <- post_treatment %>%
+  select(why_have_you_considered_switching_i_can_access_it_easily, why_have_you_considered_switching_it_works, why_have_you_considered_switching_someone_recommended_it_to_me, why_have_you_considered_switching_i_dont_know, why_have_you_considered_switching_i_ve_seen_or_heard_about_it_over_media_posters_in_my_community_tv_radio_facebook, why_have_you_considered_switching_its_affordable, why_have_you_considered_switching_someone_gave_it_to_me, why_have_you_considered_switching_other) %>%     # choose the numeric columns you want to sum
+  summarise(across(everything(), sum, na.rm = TRUE))
+#equally "someone recommended it to me" and "its affordable"
+
+```
+
+#Give and receive bear bile
+
+```{r}
+pre_control$give_bb <- as.numeric(pre_control$give_bb)
+pre_control$give_bb[pre_control$give_bb == 2] <- 0
+sum(pre_control$give_bb)
+69/348 #19.8%
+
+pre_treatment$give_bb <- as.numeric(pre_treatment$give_bb)
+pre_treatment$give_bb[pre_treatment$give_bb == 2] <- 0
+sum(pre_treatment$give_bb)
+128/419 #30.5%
+
+post_control$give_bb <- as.numeric(post_control$give_bb)
+post_control$give_bb[post_control$give_bb == 1] <- 0
+post_control$give_bb[post_control$give_bb == 2] <- 1
+sum(post_control$give_bb)
+28/353 #7.9%
+
+post_treatment$give_bb <- as.numeric(post_treatment$give_bb)
+post_treatment$give_bb[post_treatment$give_bb == 1] <- 0
+post_treatment$give_bb[post_treatment$give_bb == 2] <- 1
+sum(post_treatment$give_bb)
+37/570 #6.5%
+
+gmodels::ci(pre_control$give_bb)
+gmodels::ci(pre_treatment$give_bb)
+gmodels::ci(post_control$give_bb)
+gmodels::ci(post_treatment$give_bb)
+
+pre_control$receive_bb <- as.numeric(pre_control$receive_bb)
+pre_control$receive_bb[pre_control$receive_bb == 2] <- 0
+gmodels::ci(pre_control$receive_bb)
+
+pre_treatment$receive_bb <- as.numeric(pre_treatment$receive_bb)
+pre_treatment$receive_bb[pre_treatment$receive_bb == 2] <- 0
+gmodels::ci(pre_treatment$receive_bb)
+
+post_control$receive_bb <- as.numeric(post_control$receive_bb)
+post_control$receive_bb[post_control$receive_bb == 1] <- 0
+post_control$receive_bb[post_control$receive_bb == 2] <- 1
+gmodels::ci(post_control$receive_bb)
+
+post_treatment$receive_bb <- as.numeric(post_treatment$receive_bb)
+post_treatment$receive_bb[post_treatment$receive_bb == 1] <- 0
+post_treatment$receive_bb[post_treatment$receive_bb == 2] <- 1
+gmodels::ci(post_treatment$receive_bb)
+
+```
+
+## Give/receive graph
+
+```{r}
+gift <- read_excel("2025_dr-vietnam-give-receive-bb.xlsx")
+gift <- janitor::clean_names(gift)
+
+gift$time_group <- factor(gift$time_group, levels = c("Pre_Control", "Post_Control", "Pre_Treatment", "Post_Treatment"))
+
+ggplot(gift, aes(x=time_group, y=estimate, 
+                      colour=time_group)) + 
+  geom_errorbar(aes(ymin=lower_ci, 
+                    ymax=upper_ci), 
+                width=.1, size = 1.5) +
+  geom_point(size = 4) +
+  theme_minimal() +
+  theme(text = element_text(size = 15),
+        axis.text.x = element_text(size = 15),
+        axis.title.x = element_blank(),
+        panel.background = element_rect(fill = "gray97"),
+        legend.title=element_blank(),
+        plot.title = element_text(size = 20),
+        legend.position = "none") +
+  scale_y_continuous(limits = c(0, 55)) +
+  scale_color_poke(pokemon = 'Tangela', spread = 5) +
+  geom_hline(yintercept = 0, linetype="dotted", 
+             color = "black", size=1.5) +
+  facet_wrap(~give_receive) +
+  ylab("Percent %")
+```
+
+## Stopped using bear bile permanently
+
+```{r}
+table(pre_control$phan_4_su_dung_mat_gau_ban_da_ngung_han_viec_su_dung_mat_gau_chua)
+143/(143+16) #89.9%
+table(pre_treatment$phan_4_su_dung_mat_gau_ban_da_ngung_han_viec_su_dung_mat_gau_chua)
+112/(112+45) #71.3%
+table(post_control$have_you_stopped_using_bear_bile_permanently)
+27/(27+19) #58.7
+table(post_treatment$have_you_stopped_using_bear_bile_permanently)
+75/(75+4) #94.9%
+
+```
+
+## Matching
+
+\*Note: need yo go back and make the beliefs categorical
+
+```{r}
+
+m.out0 <- matchit(group ~ time + age + medicine_used + gender + farmed_medicinal + find_wild + give_bb + receive_bb, data = df_combined,
+                  method = NULL, distance = "glm", na.action = na.omit) 
+summary(m.out0)
+```
+
+##GLM for bear bile use
+
+```{r}
+df_combined$time <- as.factor(df_combined$time)
+levels(df_combined$time)[levels(df_combined$time) == "before"] <- 0
+levels(df_combined$time)[levels(df_combined$time) == "after"] <- 1
+df_combined$time <- as.numeric(df_combined$time)
+df_combined$time[df_combined$time == 2] <- 0
+
+m1 <- glm(bb_farm_last_year_num ~ group * time + age + medicine_used + gender + farmed_medicinal + find_wild + give_bb + receive_bb, family = binomial, data = df_combined)
+sink("glm_summary.txt")
+summary(m1)
+sink()
+
+## the output is pretty crazy because of singularity, levels with only one response, etc. Going to collapse some factors to improve m1
+
+df_combined$medicine_used_collapsed <- fct_collapse(df_combined$medicine_used,
+  Western = c("Western medicine", "Thuốc tây", "Western medicine Other"),
+  Herbal = c("Herbal-based traditional medicine", 
+                  "Y học cổ truyền dựa trên thực vật",
+             "Herbal"),
+  Animal = c("Y học cổ truyền dựa trên động vật"),
+  Spiritual = c("Spiritual/Shaman", "Tâm linh/thầy cúng"),
+  Mixed_non_animal = c("Western medicine Herbal-based traditional medicine",
+            "Western medicine Spiritual/Shaman Herbal-based traditional medicine",
+            "Herbal-based traditional medicine Western medicine",
+            "Thuốc tây Khác Y học cổ truyền dựa trên thực vật",
+            "Thuốc tây Tâm linh/thầy cúng",
+            "Thuốc tây Tâm linh/thầy cúng Y học cổ truyền dựa trên thực vật",
+            "Thuốc tây Y học cổ truyền dựa trên thực vật",
+            "Y học cổ truyền dựa trên thực vật Thuốc tây"),
+  Mixed_animal = c("Animal-based traditional medicine Herbal-based traditional medicine",
+                   "Thuốc tây Y học cổ truyền dựa trên động vật Y học cổ truyền dựa trên thực vật",
+                   "Thuốc tây Y học cổ truyền dựa trên thực vật Y học cổ truyền dựa trên động vật",
+                   "Western medicine Animal-based traditional medicine",
+                   "Western medicine Animal-based traditional medicine Herbal-based traditional medicine",
+                   "Western medicine Herbal-based traditional medicine Animal-based traditional medicine",
+                   "Y học cổ truyền dựa trên động vật Thuốc tây Y học cổ truyền dựa trên thực vật",
+                   "Y học cổ truyền dựa trên thực vật Thuốc tây Y học cổ truyền dựa trên động vật"),
+  None = c("Không", "None"),
+  Other = c("Khác")
+)
+
+df_combined$farmed_medicinal_collapsed <- fct_collapse(df_combined$farmed_medicinal,
+                                                       Strongly_agree = c("5", "Hoàn toàn đồng ý", "Strongly agree"),
+                                                       Agree = c("Đồng ý", "Agree"),
+                                                       Neither_agree_nor_disagree = c("3", "Neutral", "Bình thường"),
+                                                       Disagree = c("Không đồng ý", "Disagree"),
+                                                       Strongly_disagree = c("Strongly disagree", "Hoàn toàn không đồng ý", "1"),
+                                                       DK = c("Không biết", "I don't know"))
+
+df_combined$find_wild_collapsed <- fct_collapse(df_combined$find_wild,
+                                                       Strongly_agree = c("5", "Hoàn toàn đồng ý", "Strongly agree"),
+                                                       Agree = c("Đồng ý", "Agree"),
+                                                       Neither_agree_nor_disagree = c("3", "Neutral", "Bình thường"),
+                                                       Disagree = c("Không đồng ý", "Disagree"),
+                                                       Strongly_disagree = c("Strongly disagree", "Hoàn toàn không đồng ý", "1"),
+                                                       DK = c("Không biết", "I don't know"))
+
+m2 <- glm(bb_farm_last_year_num ~ group * time + age + medicine_used_collapsed + gender + farmed_medicinal_collapsed + find_wild_collapsed + give_bb + receive_bb, family = binomial, data = df_combined)
+sink("glm_summary_2.txt")
+summary(m2)
+sink()
+
+#removing farmed medicinal collapsed, for a stronger model
+
+m3 <- glm(bb_farm_last_year_num ~ group * time + age + medicine_used_collapsed + gender + find_wild_collapsed + give_bb + receive_bb, family = binomial, data = df_combined)
+sink("glm_summary_3.txt")
+summary(m3)
+sink()
+
+tbl <- tbl_regression(m3)
+gt::gtsave(as_gt(tbl), "my_table.docx")
+
+#including age squared
+df_combined$age_squared <- df_combined$age^2
+m4 <- glm(bb_farm_last_year_num ~ group * time + age_squared + medicine_used_collapsed + gender + find_wild_collapsed + give_bb + receive_bb, family = binomial, data = df_combined)
+sink("glm_summary_4.txt")
+summary(m4)
+sink()
+
+tbl2 <- gtsummary::tbl_regression(m4)
+print(tbl2)
+
+# just exploring the campaign effect
+
+m5 <- glm(bb_farm_last_year_num ~ group * time, family = binomial, data = df_combined)
+summary(m5)
+
+##GLM with all significant beliefs
+farmed_medicinal_collapsed
+easy_to_find_farmed
+bear_bile_gift_respect
+bear_bile_gift_care
+find_wild_collapsed
+using_bear_bile_does_not_harm_bears
+
+m5 <- glm(bb_farm_last_year_num ~ group * time + age_squared + medicine_used_collapsed + gender + farmed_medicinal_collapsed + find_wild_collapsed + belief_buy_wild + belief_buy_farm + belief_give_care + belief_give_respect + belief_harm_wild + give_bb + receive_bb, family = binomial, data = df_combined)
+sink("glm_summary_5.txt")
+summary(m5)
+sink()
+
+```
+
+## GLM for medicine used
+
+```{r}
+
+df_combined <- df_combined %>%
+  mutate(med_numeric = ifelse(medicine_used_collapsed %in% c("Western", "Mixed_non_animal"), 1, 0))
+
+m6 <- glm(med_numeric ~ group * time + age_squared + bb_farm_last_year_num + gender + give_bb + receive_bb, family = binomial, data = df_combined)
+sink("glm_summary_4.txt")
+summary(m6) # no effect
+sink()
+
+```
+
+## GLM for give bear bile
+
+```{r}
+
+m7 <- glm(give_bb ~ group * time + age_squared + medicine_used_collapsed + gender + find_wild_collapsed + bb_farm_last_year_num + receive_bb, family = binomial, data = df_combined)
+sink("glm_summary_5.txt")
+summary(m7)
+sink()
+
+```
+
+## GLM for "Bears are easy to find in the wild"
+
+```{r}
+
+df_combined$find_wild_collapsed <- factor(df_combined$find_wild_collapsed, 
+                                         levels = c("Strongly disagree", 
+                                                   "Disagree", 
+                                                   "Neither agree nor disagree", 
+                                                   "Agree", 
+                                                   "Strongly agree",
+                                                   "DK"))
+
+#turning this into a binomial because Disagree and DK were really the only categories
+df_combined <- df_combined %>%  
+  mutate(find_wild_collapsed_num = recode(find_wild_collapsed,
+                                        "Strongly disagree" = 1,
+                                        "Disagree" = 1,
+                                        "Neither agree nor disagree" = 0,
+                                        "Agree" = 0,
+                                        "Strongly agree" = 0,
+                                        "DK" = 0))
+
+df_combined$find_wild_collapsed_num <- as.numeric(df_combined$find_wild_collapsed_num)
+
+m8 <- glm(find_wild_collapsed_num ~ group * time + bb_farm_last_year_num + age_squared + medicine_used_collapsed + gender + give_bb + receive_bb, data = df_combined, family = binomial)
+sink("glm_summary_6.txt")
+summary(m8)
+sink()
+
+
+```
+
+## GLM for farmed bear bile is easy to buy
+
+```{r}
+levels(df_combined$belief_buy_farm)
+df_combined$belief_buy_farm <- as.character(df_combined$belief_buy_farm)  # Convert factor to character
+df_combined$belief_buy_farm[is.na(df_combined$belief_buy_farm)] <- "DK"   # Replace NAs with "DK"
+df_combined$belief_buy_farm <- factor(df_combined$belief_buy_farm) 
+df_combined$belief_buy_farm <- ordered(df_combined$belief_buy_farm, 
+                              levels = c("DK", "1", "2", "3", "4", "5"))
+
+#to improve model, collapsing "medicine_used" further
+df_combined$medicine_grouped <- as.character(df_combined$medicine_used_collapsed)  # convert factor to character
+
+df_combined$medicine_grouped[df_combined$medicine_grouped %in% c("Western", "Herbal", "None", "Mixed_non_animal")] <- "Western_herbal_none"
+df_combined$medicine_grouped[df_combined$medicine_grouped == "Mixed_animal"] <- "Mixed_animal"
+
+df_combined$medicine_grouped <- factor(df_combined$medicine_grouped, levels = c("Western_herbal_none", "Mixed_animal"))  # optional: set level order
+
+
+m9 <- polr(belief_buy_farm ~ group * time + bb_farm_last_year_num + age_squared + medicine_grouped + gender + give_bb + receive_bb, data = df_combined, Hess = TRUE)
+sink("glm_summary_8.txt")
+summary(m9)
+sink()
+
+ctable <- coef(summary(m9))
+
+# Calculate p-values
+p_values <- pnorm(abs(ctable[, "t value"]), lower.tail = FALSE) * 2
+
+# Combine with original summary
+ctable <- cbind(ctable, "p value" = p_values)
+ctable
+
+```
+
+## GLM for "using bear bile does not harm bears in the wild"
+
+```{r}
+df_combined$belief_harm_wild <- as.character(df_combined$belief_harm_wild)  # Convert factor to character
+df_combined$belief_harm_wild[is.na(df_combined$belief_harm_wild)] <- "DK"
+df_combined$belief_harm_wild <- factor(df_combined$belief_harm_wild) 
+df_combined$belief_harm_wild <- ordered(df_combined$belief_harm_wild, 
+                              levels = c("DK", "1", "2", "3", "4", "5"))
+
+#turning into a binomial since DK and disagree were the biggest categories
+df_combined$belief_harm_binary <- ifelse(df_combined$belief_harm_wild %in% c("1", "2"), 1, 0)
+
+#removing DK since it is messing up interpretation
+df_filtered <- subset(df_combined, belief_harm_wild != "DK")
+# Recode: 1 = Disagree (i.e., believe in harm), 0 = all else (neutral/agree)
+df_filtered$belief_harm_binary <- ifelse(df_filtered$belief_harm_wild == "1", 1, 0)
+
+m10 <- glm(belief_harm_binary ~ group * time + bb_farm_last_year_num + age_squared + medicine_grouped + gender + give_bb + receive_bb, data = df_filtered, family = binomial)
+sink("glm-summary-9.txt")
+summary(m10)
+sink()
+
+#multinomial model to explore in more detail
+df_combined$belief_harm_wild <- factor(df_combined$belief_harm_wild, ordered = FALSE)
+df_combined$belief_harm_wild <- relevel((df_combined$belief_harm_wild), ref = "DK")
+
+m11 <- multinom(belief_harm_wild ~ group * time + bb_farm_last_year_num + 
+                    age_squared + medicine_grouped + gender + give_bb + receive_bb,
+                  data = df_combined)
+
+summary(m11)
+
+z <- summary(m11)$coefficients / summary(m11)$standard.errors
+p_values <- 2 * (1 - pnorm(abs(z)))
+
+
+coef_table <- cbind(summary(m11)$coefficients, "p" = p_values)
+sink("coef-table-mm-belief-harm.txt")
+coef_table
+sink()
+
+#improved multinomial model
+df_combined <- df_combined %>%
+  mutate(belief_harm_collapsed = case_when(
+    belief_harm_wild %in% c("1", "2") ~ "Disagree",
+    belief_harm_wild == "3"          ~ "Neutral",
+    belief_harm_wild %in% c("4", "5") ~ "Agree",
+    belief_harm_wild == "DK"         ~ "DK"
+  ))
+
+# Convert to factor with ordered levels (optional but recommended)
+df_combined$belief_harm_collapsed <- factor(df_combined$belief_harm_collapsed,
+                                            levels = c("Disagree", "Neutral", "Agree", "DK"))
+
+df_combined$belief_harm_collapsed <- relevel(df_combined$belief_harm_collapsed, ref = "DK")
+
+model_collapsed <- multinom(belief_harm_collapsed ~ group * time + bb_farm_last_year_num + 
+                              age_squared + medicine_grouped + gender + give_bb + receive_bb,
+                            data = df_combined)
+
+summary(model_collapsed)
+
+z_vals <- summary(model_collapsed)$coefficients / summary(model_collapsed)$standard.errors
+p_vals <- 2 * (1 - pnorm(abs(z_vals)))
+
+# Combine nicely
+coef_table <- cbind(summary(model_collapsed)$coefficients, "p" = p_vals)
+
+sink("coef-table-mm-harm-2.txt")
+coef_table
+sink()
+
+##Predicted probabilities graph
+# Find means/modes of covariates (simplified example)
+mean_age2 <- mean(df_combined$age_squared, na.rm = TRUE)
+mode_med <- names(sort(table(df_combined$medicine_grouped), decreasing = TRUE))[1]
+mode_gender <- names(sort(table(df_combined$gender), decreasing = TRUE))[1]
+mode_give <- names(sort(table(df_combined$give_bb), decreasing = TRUE))[1]
+mode_receive <- names(sort(table(df_combined$receive_bb), decreasing = TRUE))[1]
+
+# Create a prediction grid
+newdata <- expand.grid(
+  group = c("control", "treatment"),
+  time = c("before", "after"),
+  bb_farm_last_year_num = 0,
+  age_squared = mean_age2,
+  medicine_grouped = mode_med,
+  gender = mode_gender,
+  give_bb = mode_give,
+  receive_bb = mode_receive
+)
+
+# Predict class probabilities
+pred_probs <- predict(model_collapsed, newdata = newdata, type = "probs")
+
+# Combine with newdata for plotting
+plot_data <- cbind(newdata, pred_probs)
+
+# Reshape for ggplot
+library(tidyr)
+plot_long <- pivot_longer(plot_data, cols = c("Disagree", "Neutral", "Agree", "DK"),
+                          names_to = "response", values_to = "probability")
+
+
+```
+
+## Bear bile while drinking with friends
+
+```{r}
+
+ci_corrected <- function(n_yes, n_total) {
+  binom::binom.confint(n_yes, n_total, methods = "wilson")
+}
+
+table(pre_control$phan_4_su_dung_mat_gau_trong_12_thang_qua_ban_co_su_dung_mat_gau_khi_di_nhau_voi_ban_be_khong)
+ci_corrected(2, 348)
+
+table(pre_treatment$phan_4_su_dung_mat_gau_trong_12_thang_qua_ban_co_su_dung_mat_gau_khi_di_nhau_voi_ban_be_khong)
+ci_corrected(11, 419)
+
+table(post_control$in_the_past_12_months_have_you_used_bear_bile_while_drinking_with_friends)
+ci_corrected(10, 353)
+
+table(post_treatment$in_the_past_12_months_have_you_used_bear_bile_while_drinking_with_friends)
+ci_corrected(1, 570)
+
+#Graph
+bb_drink <- read_excel("2025_29_jul-di-nhau-cis.xlsx")
+bb_drink <- janitor::clean_names(bb_drink)
+
+  ggtitle("Using bear bile while drinking with friends, within the past twelve months")
+
+#Censored for ChatGPT
+position <- position_dodge(width = 0.7)
+bb_drink$time <- as.factor(bb_drink$time)
+
+bb_drink$time <- factor(bb_drink$time, levels = c("Pre (2022)", "Post (2025)"))
+
+ggplot(bb_drink, aes(x = group, y = estimate, colour = time)) + 
+  geom_errorbar(aes(ymin = lower_ci, ymax = upper_ci), 
+                width = 0.1, size = 1.5, position = position) +
+  geom_point(size = 4, position = position) +
+  theme_minimal() +
+  theme(text = element_text(size = 20),
+        axis.text.x = element_text(size = 20),
+        axis.title.x = element_blank(),
+        panel.background = element_rect(fill = "gray97"),
+        legend.title = element_blank(),
+        plot.title = element_text(size = 15),
+        legend.position = "bottom") +
+  scale_y_continuous(limits = c(0, 6), breaks = seq(0, 6, 1)) +
+  scale_x_discrete(expand = expansion(mult = 0.02)) +
+  scale_color_poke(pokemon = 'Tangela', spread = 5) +
+  geom_hline(yintercept = 0, linetype = "dotted", color = "black", size = 1.5) +
+  ylab("Prevalence Estimate (%)") +
+  ggtitle("Using bear bile while drinking with friends, within the past twelve months")
+
+ggsave("figure_prevalence.png", dpi = 600, width = 8, height = 5)
+
+```
+
+#Medicinal use of bear bile // Not using
+
+```{r}
+table(pre_control$phan_4_su_dung_mat_gau_trong_12_thang_qua_ban_co_su_dung_mat_gau_de_dieu_tri_chan_thuong_hoac_benh_tat_khong)
+ci_corrected(1, 348)
+
+table(pre_treatment$phan_4_su_dung_mat_gau_trong_12_thang_qua_ban_co_su_dung_mat_gau_de_dieu_tri_chan_thuong_hoac_benh_tat_khong)
+ci_corrected(7, 419)
+
+table(post_control$in_the_past_12_months_have_you_used_bear_bile_to_treat_an_injury_or_illness)
+ci_corrected(4, 353)
+
+table(post_treatment$in_the_past_12_months_have_you_used_bear_bile_to_treat_an_injury_or_illness)
+ci_corrected(4, 570)
+
+```
+
+## Causal inference: bears on farms
+
+```{r}
+df_combined <- df_combined %>%
+  mutate(animals_on_farms = ifelse(time == 0, 49,
+                            ifelse(time == 1, 14, NA)))
+
+m_aa <- glm(bb_farm_last_year_num ~ group + animals_on_farms + group:animals_on_farms,
+    family = binomial,
+    data = df_combined)
+sink("glm-summary-animals-farms.txt")
+summary(m_aa)
+sink()
+##optionally log transform
+
+```
+
