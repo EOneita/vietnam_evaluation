@@ -1,0 +1,1095 @@
+---
+title: "Evaluation of a bear bile demand reduction campaign in Nghe An, Vietnam: analysis"
+format:
+  html:
+    toc: true
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+This file reproduces every analysis reported in the manuscript and its Appendix, in manuscript order. Render it from the project folder (`quarto render analysis.qmd`). Tables and figures are written to `output/`.
+
+**Data.** The pre-campaign survey (2022) was exported in Vietnamese and the post-campaign survey (2025) in English; `R/01_import_prep.R` harmonises them.
+
+**Coding conventions.** `group`: 0 = control (Quỳnh Thọ), 1 = treatment (Quỳnh Lương). `time`: 0 = pre-campaign (2022), 1 = post-campaign (2025). `group:time` is the difference-in-differences term. `gender`: 1 = woman. Belief items are coded 1 (strongly disagree) to 5 (strongly agree), with "don't know" as missing (NA) unless stated.
+
+**Interviewers.** Coding confirmed by the field team (30 November 2026); see `R/02_interviewers.R`.
+
+# Setup
+
+```{r}
+#| label: setup
+suppressPackageStartupMessages({
+  library(tidyverse); library(readxl); library(janitor); library(stringi)
+  library(MASS); library(nnet); library(ordinal); library(lme4); library(blme)
+  library(logistf); library(MatchIt); library(poLCA); library(knitr)
+})
+select <- dplyr::select; filter <- dplyr::filter   # MASS masks dplyr::select
+dir.create("output", showWarnings = FALSE)
+set.seed(2025)
+
+source("R/01_import_prep.R")    # pre_control, pre_treatment, post_control, post_treatment, df_combined
+source("R/02_interviewers.R")   # df_combined$interviewer (confirmed coding) and interviewer_B (sensitivity coding)
+```
+
+```{r}
+#| label: prep-model-vars
+# time is numeric from the subset chunks: 0 = pre (2022), 1 = post (2025)
+stopifnot(all(df_combined$time %in% c(0, 1)))
+df_combined %>% count(group, time)
+
+df_combined$medicine_used_collapsed <- fct_collapse(df_combined$medicine_used,
+  Western = c("Western medicine", "Thuốc tây", "Western medicine Other"),
+  Herbal = c("Herbal-based traditional medicine", "Y học cổ truyền dựa trên thực vật", "Herbal"),
+  Animal = c("Y học cổ truyền dựa trên động vật"),
+  Spiritual = c("Spiritual/Shaman", "Tâm linh/thầy cúng"),
+  Mixed_non_animal = c("Western medicine Herbal-based traditional medicine",
+                       "Western medicine Spiritual/Shaman Herbal-based traditional medicine",
+                       "Herbal-based traditional medicine Western medicine",
+                       "Thuốc tây Khác Y học cổ truyền dựa trên thực vật",
+                       "Thuốc tây Tâm linh/thầy cúng",
+                       "Thuốc tây Tâm linh/thầy cúng Y học cổ truyền dựa trên thực vật",
+                       "Thuốc tây Y học cổ truyền dựa trên thực vật",
+                       "Y học cổ truyền dựa trên thực vật Thuốc tây"),
+  Mixed_animal = c("Animal-based traditional medicine Herbal-based traditional medicine",
+                   "Thuốc tây Y học cổ truyền dựa trên động vật Y học cổ truyền dựa trên thực vật",
+                   "Thuốc tây Y học cổ truyền dựa trên thực vật Y học cổ truyền dựa trên động vật",
+                   "Western medicine Animal-based traditional medicine",
+                   "Western medicine Animal-based traditional medicine Herbal-based traditional medicine",
+                   "Western medicine Herbal-based traditional medicine Animal-based traditional medicine",
+                   "Y học cổ truyền dựa trên động vật Thuốc tây Y học cổ truyền dựa trên thực vật",
+                   "Y học cổ truyền dựa trên thực vật Thuốc tây Y học cổ truyền dựa trên động vật"),
+  None = c("Không", "None"),
+  Other = c("Khác"))
+
+# find_wild: the original m8 chunk re-leveled this factor with names containing spaces
+# ("Strongly disagree"), which did not match the collapsed level names ("Strongly_disagree")
+# and silently set 285 respondents to NA. These level names match.
+df_combined$find_wild_collapsed <- fct_collapse(df_combined$find_wild,
+  Strongly_agree = c("5", "Hoàn toàn đồng ý", "Strongly agree"),
+  Agree = c("Đồng ý", "Agree"),
+  Neither_agree_nor_disagree = c("3", "Neutral", "Bình thường"),
+  Disagree = c("Không đồng ý", "Disagree"),
+  Strongly_disagree = c("Strongly disagree", "Hoàn toàn không đồng ý", "1"),
+  DK = c("Không biết", "I don't know"))
+
+df_combined <- df_combined %>%
+  mutate(age_squared = age^2,
+         age_sq_k = age_squared / 1000,   # rescaled for polr / multinom (unscaled age² gave unstable standard errors)
+         medicine_grouped = factor(ifelse(medicine_used_collapsed == "Mixed_animal", "Mixed_animal", "Western_herbal_none"),
+                                   levels = c("Western_herbal_none", "Mixed_animal")),
+         med_numeric = ifelse(medicine_used_collapsed %in% c("Western", "Mixed_non_animal"), 1, 0),
+         find_wild_disagree = as.numeric(find_wild_collapsed %in% c("Strongly_disagree", "Disagree")))
+
+# helper: pull the group, time and group:time rows with odds ratios
+did_rows <- function(m, label) {
+  cs <- coef(summary(m))
+  if (inherits(m, "polr")) cs <- cbind(cs[, 1:2], z = cs[, 3], p = 2 * pnorm(abs(cs[, 3]), lower.tail = FALSE))
+  cs <- cs[intersect(c("group", "time", "group:time"), rownames(cs)), , drop = FALSE]
+  tibble(model = label, n = if (inherits(m, "polr")) nrow(m$model) else nobs(m), term = rownames(cs),
+         estimate = cs[, 1], se = cs[, 2], OR = exp(cs[, 1]), p = cs[, 4])
+}
+```
+
+# Sample
+
+## Table 2: demographics
+
+```{r}
+#| label: table-2
+cells <- list(`Control 2022` = pre_control, `Treatment 2022` = pre_treatment,
+              `Control 2025` = post_control, `Treatment 2025` = post_treatment)
+table2 <- imap_dfr(cells, ~ tibble(cell = .y, n = nrow(.x), age_median = median(.x$age),
+                                    age_range = paste(range(.x$age), collapse = "-"),
+                                    pct_women = round(100 * mean(.x$gender), 1)))
+kable(table2)
+
+# Categorical characteristics (column names differ between the Vietnamese and English exports)
+demo_cols <- list(
+  education = c(pre = "phan_2_thong_tin_ca_nhan_trinh_do_hoc_van_cao_nhat_ma_ban_da_hoan_thanh_la_gi",
+                post = "what_is_the_highest_level_of_education_you_have_completed"),
+  ethnicity = c(pre = "phan_2_thong_tin_ca_nhan_ban_la_nguoi_dan_toc_nao", post = "what_is_your_ethnicity"),
+  religion  = c(pre = "phan_2_thong_tin_ca_nhan_ban_theo_ton_giao_nao", post = "what_is_your_religion"),
+  medicine  = c(pre = "phan_2_thong_tin_ca_nhan_ban_da_su_dung_hinh_thuc_cham_soc_y_te_nao_trong_12_thang_qua_danh_vao_tat_ca_su_lua_chon_phu_hop",
+                post = "which_types_of_medical_care_have_you_used_in_the_last_12_months_mark_all_that_apply"))
+for (v in names(demo_cols)) {
+  cat("\n##", v, "\n")
+  for (nm in names(cells)) {
+    col <- if (grepl("2022", nm)) demo_cols[[v]]["pre"] else demo_cols[[v]]["post"]
+    cat(nm, ":\n"); print(table(cells[[nm]][[col]], useNA = "ifany"))
+  }
+}
+```
+
+## Sample balance (diagnostic only)
+
+```{r}
+#| label: balance
+# Standardized mean differences between communes; respondents were not matched or weighted
+m_bal <- matchit(group ~ time + age + medicine_used + gender + farmed_medicinal + find_wild + give_bb + receive_bb,
+                 data = df_combined, method = NULL, distance = "glm")
+summary(m_bal)
+```
+
+# Bear bile use
+
+## Figure 3: past-year use by commune and round
+
+```{r}
+#| label: figure-3
+# Direct-question prevalence with t-based 95% CIs (as reported in the manuscript)
+prev <- imap_dfr(cells, ~ { x <- .x$bb_farm_last_year_num; n <- length(x); m <- mean(x); se <- sd(x) / sqrt(n)
+  tibble(cell = .y, n = n, users = sum(x), estimate = 100 * m,
+         lower = 100 * max(0, m - qt(0.975, n - 1) * se), upper = 100 * (m + qt(0.975, n - 1) * se)) }) %>%
+  separate(cell, c("site", "round"), sep = " ", remove = FALSE) %>%
+  mutate(round = factor(ifelse(round == "2022", "Pre (2022)", "Post (2025)"), levels = c("Pre (2022)", "Post (2025)")))
+kable(prev %>% mutate(across(c(estimate, lower, upper), ~ round(.x, 1))))
+write_csv(prev, "output/figure-3-prevalence-values.csv")
+
+p_fig3 <- ggplot(prev, aes(x = site, y = estimate, colour = round)) +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.1, linewidth = 1, position = position_dodge(0.3)) +
+  geom_point(size = 3.5, position = position_dodge(0.3)) +
+  scale_colour_manual(values = c("Pre (2022)" = "grey55", "Post (2025)" = "black"), name = NULL) +
+  labs(x = NULL, y = "Past-year farmed bear bile use (%, 95% CI)") +
+  theme_minimal(base_size = 13) + theme(legend.position = "bottom")
+p_fig3
+ggsave("output/figure-3-prevalence.png", p_fig3, width = 7, height = 5, dpi = 600, bg = "white")
+
+# Wild bear bile: most recent use (no respondent reported use within the past twelve months)
+wild_recent <- c(pre = "phan_4_su_dung_mat_gau_lan_gan_day_nhat_ban_su_dung_mat_gau_hoang_da_tui_mat_gau_hoang_da_la_khi_nao",
+                 post = "when_was_the_most_recent_time_you_used_wild_bear_bile_wild_gallbladder")
+for (nm in names(cells)) { cat("\n", nm, ":\n"); print(table(cells[[nm]][[wild_recent[if (grepl("2022", nm)) "pre" else "post"]]], useNA = "ifany")) }
+```
+
+## Table 3: difference-in-differences
+
+```{r}
+#| label: table-3
+m_table3 <- glm(bb_farm_last_year_num ~ group * time, family = binomial, data = df_combined)
+summary(m_table3)
+# time = change in the control commune; group:time = additional change in the treatment commune
+```
+
+## Model selection (Appendix Figure S1)
+
+```{r}
+#| label: model-selection
+#| fig-width: 9
+#| fig-height: 9
+
+# Model selection sequence for past-year farmed bear bile use.
+# Refits the standard GLMs from "GLM for bear bile use" (m1-m5) to get fit statistics,
+# then draws the selection flowchart. Run after the "prep-vars" chunk.
+# Needs: tidyverse (ggplot2, dplyr, stringr). Optional: gt for the Word table.
+
+sel_models <- list(
+  m1  = bb_farm_last_year_num ~ group * time + age + medicine_used + gender +
+          farmed_medicinal + find_wild + give_bb + receive_bb,
+  m2  = bb_farm_last_year_num ~ group * time + age + medicine_used_collapsed + gender +
+          farmed_medicinal_collapsed + find_wild_collapsed + give_bb + receive_bb,
+  m3  = bb_farm_last_year_num ~ group * time + age + medicine_used_collapsed + gender +
+          find_wild_collapsed + give_bb + receive_bb,
+  m4  = bb_farm_last_year_num ~ group * time + age_squared + medicine_used_collapsed + gender +
+          find_wild_collapsed + give_bb + receive_bb,
+  m5a = bb_farm_last_year_num ~ group * time,
+  m5b = bb_farm_last_year_num ~ group * time + age_squared + medicine_used_collapsed + gender +
+          farmed_medicinal_collapsed + find_wild_collapsed + belief_buy_wild + belief_buy_farm +
+          belief_give_care + belief_give_respect + belief_harm_wild + give_bb + receive_bb
+)
+
+fit_stats <- function(fo, data) {
+  m <- suppressWarnings(glm(fo, family = binomial, data = data))
+  se <- sqrt(diag(vcov(m)))
+  tibble(n = nobs(m), users = sum(m$y), converged = m$converged,
+         k = sum(!is.na(coef(m))), aliased = sum(is.na(coef(m))),
+         AIC = AIC(m), BIC = BIC(m),
+         max_se = max(se, na.rm = TRUE),
+         n_unstable = sum(se > 10, na.rm = TRUE))   # coefficients with SE > 10 (separation)
+}
+
+sel_stats <- imap_dfr(sel_models, ~ fit_stats(.x, df_combined) %>% mutate(model = .y, .before = 1))
+
+# AIC is only comparable between models fitted to the same rows.
+# Refit m1-m5a on the rows every one of them can use (m5b is left out: it drops "don't know" rows).
+common_vars <- unique(unlist(lapply(sel_models[c("m1", "m2", "m3", "m4", "m5a")], all.vars)))
+d_common <- df_combined %>% dplyr::select(all_of(common_vars)) %>% tidyr::drop_na()
+sel_common <- imap_dfr(sel_models[c("m1", "m2", "m3", "m4", "m5a")],
+                       ~ fit_stats(.x, d_common) %>% mutate(model = .y, .before = 1)) %>%
+  mutate(delta_AIC = AIC - AIC[model == "m4"])
+
+sel_stats
+sel_common
+
+# ---- Flowchart ----
+fmt <- function(x, d = 1) ifelse(is.na(x), "—", formatC(x, format = "f", digits = d))
+st  <- function(id) sel_common %>% dplyr::filter(model == id)
+stb <- sel_stats %>% dplyr::filter(model == "m5b")
+
+stat_line <- function(id) {
+  s <- st(id)
+  if (isFALSE(s$converged))
+    return(paste0("n = ", s$n, "  |  parameters = ", s$k, "  |  did not converge: AIC not interpretable"))
+  paste0("n = ", s$n, "  |  parameters = ", s$k, "  |  AIC = ", fmt(s$AIC),
+         "  |  ΔAIC vs final = ", fmt(s$delta_AIC))
+}
+
+wrap <- function(x, w = 62) stringr::str_wrap(x, w)
+
+boxes <- tribble(
+  ~id,      ~x,   ~y,   ~title,                                              ~body,                                                                                                                                                   ~kind,
+  "m1",     0,    9.3,   "Step 1. Full candidate model (m1)",                 "Campaign (commune × survey round) + age + medical care used (all response combinations) + gender + \"Farmed bear bile has medicinal value\" + \"Bears are common to find in the wild\" + gave bear bile + received bear bile", "step",
+  "m2",     0,    7.25,  "Step 2. Sparse categories collapsed (m2)",          paste0("Vietnamese and English response labels merged; medical care used grouped into ", nlevels(df_combined$medicine_used_collapsed), " categories; belief items grouped into 5 agreement levels + \"Don't know\""),                                         "step",
+  "m3",     0,    5.35,  "Step 3. Farmed-bile efficacy belief removed (m3)",  "Same as m2 without \"Farmed bear bile has medicinal value\"",                                                                                       "step",
+  "m4",     0,    3.45,  "Step 4. Final covariate set (m4)",                  "Same as m3 with age entered as age²",                                                                       "final",
+  "firth",  0,    1.5,   "Reported model: m4 refitted with Firth's penalized likelihood", "Used because some categories contained no or very few bear bile users (separation). AIC is not defined for the penalized fit; inference uses profile penalized likelihood.", "report",
+  "m5a",    7.2,  3.45,  "Sensitivity A: campaign effect only (m5a)",         "Commune × survey round, no covariates",                                                                                                         "sens",
+  "m5b",    7.2,  1.5,   "Sensitivity D: all belief items (m5b)",             "m4 + all seven belief items; \"Don't know\" coded as missing, so complete cases only",                                                         "sens"
+) %>%
+  mutate(stats = case_when(
+    id %in% c("m1", "m2", "m3", "m4", "m5a") ~ map_chr(id, stat_line),
+    id == "m5b"   ~ paste0("n = ", stb$n, "  |  AIC = ", fmt(stb$AIC), " (different rows; not comparable)"),
+    TRUE ~ ""
+  ),
+  label = paste0(wrap(body), ifelse(stats == "", "", paste0("\n", wrap(stats, 70)))),
+  w = 6.2, h = ifelse(id == "m1", 1.4, 1.1))
+
+diag_text <- function(id) {
+  s <- st(id)
+  if (is.na(s$aliased)) return("—")
+  if (s$aliased + s$n_unstable == 0) return("no unstable coefficients")
+  paste0(if (s$aliased > 0) paste0(s$aliased, " not estimable, ") else "",
+         s$n_unstable, " coefficients with SE > 10")
+}
+
+n_empty_fm <- sum(tapply(d_common$bb_farm_last_year_num, droplevels(d_common$farmed_medicinal_collapsed), sum) == 0)
+
+problems <- tribble(
+  ~from, ~to,  ~text,
+  "m1",  "m2", paste0("Collapse sparse categories (m1: ", diag_text("m1"), ")"),
+  "m2",  "m3", paste0("Remove \"Farmed bear bile has medicinal value\" (m2: ", diag_text("m2"),
+                      "; no bear bile users in ", n_empty_fm, " of ", nlevels(droplevels(d_common$farmed_medicinal_collapsed)),
+                      " response categories)"),
+  "m3",  "m4", "Replace age with age²",
+  "m4",  "firth", paste0("Refit with Firth's method (m4: ", diag_text("m4"), ")")
+)
+
+fill_for <- c(step = "#EEF1FB", final = "#C9D3FB", report = "#FFFFFF", sens = "#F7F7F7")
+line_for <- c(step = "#5B6BBF", final = "#2E3E99", report = "#2E3E99", sens = "#9A9A9A")
+lt_for   <- c(step = "solid", final = "solid", report = "solid", sens = "dashed")
+
+arrows <- problems %>%
+  left_join(boxes %>% dplyr::select(from = id, x0 = x, y0 = y, h0 = h), by = "from") %>%
+  left_join(boxes %>% dplyr::select(to = id, x1 = x, y1 = y, h1 = h), by = "to") %>%
+  mutate(ystart = y0 - h0 / 2, yend = y1 + h1 / 2 + 0.05, ymid = (ystart + yend) / 2)
+
+side <- tibble(x0 = 3.1, y0 = 3.45, x1 = 4.1, y1 = c(3.45, 1.5))
+
+p_flow <- ggplot() +
+  geom_rect(data = boxes, aes(xmin = x - w / 2, xmax = x + w / 2, ymin = y - h / 2, ymax = y + h / 2,
+                              fill = kind, colour = kind, linetype = kind), linewidth = 0.6) +
+  geom_text(data = boxes, aes(x = x, y = y + h / 2 - 0.18, label = title), fontface = "bold", size = 3.3) +
+  geom_text(data = boxes, aes(x = x, y = y + h / 2 - 0.36, label = label), size = 2.75, lineheight = 0.95, vjust = 1) +
+  geom_segment(data = arrows, aes(x = x0, xend = x1, y = ystart, yend = yend),
+               arrow = arrow(length = unit(2.2, "mm"), type = "closed"), linewidth = 0.5) +
+  geom_label(data = arrows, aes(x = x0 + 0.15, y = ymid, label = wrap(text, 55)), hjust = 0,
+             size = 2.5, fontface = "italic", label.size = 0, fill = "white", colour = "#8A2A2A") +
+  geom_segment(data = side, aes(x = x0, xend = x1, y = y0, yend = y1), linetype = "dashed",
+               colour = "#9A9A9A", arrow = arrow(length = unit(2, "mm"), type = "closed")) +
+  scale_fill_manual(values = fill_for, guide = "none") +
+  scale_colour_manual(values = line_for, guide = "none") +
+  scale_linetype_manual(values = lt_for, guide = "none") +
+  coord_cartesian(xlim = c(-3.3, 10.5), ylim = c(0.8, 10.1), expand = FALSE) +
+  labs(caption = wrap(paste0(
+    "AIC values are from standard logistic regressions fitted to the same ", st("m4")$n,
+    " respondents (complete cases for m1–m4); lower AIC indicates better fit after penalizing model complexity. ",
+    "AIC is unreliable for models with unstable coefficients (SE > 10), because separation inflates apparent fit. ",
+    "ΔAIC is relative to the final covariate set (m4). Dashed boxes are sensitivity analyses."), 140)) +
+  theme_void(base_size = 9) +
+  theme(plot.caption = element_text(hjust = 0, size = 7.5, colour = "grey30"),
+        plot.margin = margin(8, 8, 8, 8))
+
+p_flow
+ggsave("output/figure-S1-model-selection.png", p_flow, width = 9, height = 9, dpi = 300, bg = "white")
+ggsave("output/figure-S1-model-selection.pdf", p_flow, width = 9, height = 9, bg = "white")
+
+# ---- Word table of fit statistics (optional) ----
+if (requireNamespace("gt", quietly = TRUE)) {
+  tab_sel <- sel_common %>%
+    bind_rows(stb %>% mutate(delta_AIC = NA_real_)) %>%
+    transmute(Model = c("m1. Full candidate model", "m2. Sparse categories collapsed",
+                        "m3. Farmed-bile efficacy belief removed", "m4. Final covariate set (age²)",
+                        "m5a. Campaign effect only", "m5b. m4 + all belief items (complete cases)"),
+              n, Parameters = k, `Not estimable` = aliased, `SE > 10` = n_unstable,
+              AIC = fmt(AIC), BIC = fmt(BIC), `ΔAIC vs m4` = fmt(delta_AIC))
+  gt_sel <- gt::gt(tab_sel) %>%
+    gt::tab_header(title = "Table S1. Fit statistics for the model selection sequence (standard logistic regression)") %>%
+    gt::tab_source_note("m1–m5a fitted to the same complete cases; m5b uses fewer rows, so its AIC is not comparable.")
+  gt::gtsave(gt_sel, "output/table-model-selection.docx")
+}
+```
+
+## Table 5: Firth penalized logistic regression
+
+```{r}
+#| label: table-5
+d_table5 <- df_combined %>%
+  select(bb_farm_last_year_num, group, time, age_squared, medicine_used_collapsed, gender,
+         find_wild_collapsed, give_bb, receive_bb) %>% drop_na() %>% droplevels()
+m_table5 <- logistf(bb_farm_last_year_num ~ group * time + age_squared + medicine_used_collapsed +
+                      gender + find_wild_collapsed + give_bb + receive_bb, data = d_table5)
+summary(m_table5)
+table5 <- tibble(term = names(coef(m_table5)), log_OR = coef(m_table5), OR = exp(coef(m_table5)),
+                 OR_lower = exp(m_table5$ci.lower), OR_upper = exp(m_table5$ci.upper), p = m_table5$prob)
+write_csv(table5, "output/table-5-firth.csv")
+# Note: only one respondent strongly agreed that bears are common in the wild; that row cannot be estimated
+table(d_table5$find_wild_collapsed)
+```
+
+## Lifetime use (check on reporting)
+
+```{r}
+#| label: lifetime-use
+# Lifetime use cannot genuinely decline in a stable population, so a larger decline in the treatment
+# commune points to changes in reporting or sample composition rather than behaviour.
+ever_pre  <- "phan_4_su_dung_mat_gau_ban_da_tung_dung_mat_gau_tui_mat_gau_chua"
+ever_post <- "have_you_ever_used_farmed_or_wild_bear_bile_bear_gallbladder"
+df_combined$ever_use <- as.numeric(c(
+  pre_control[[ever_pre]] == "Có", pre_treatment[[ever_pre]] == "Có",
+  post_control[[ever_post]]   %in% c("Yes", "Yes, I used, but don't know what kind"),
+  post_treatment[[ever_post]] %in% c("Yes", "Yes, I used, but don't know what kind")))
+df_combined %>% group_by(group, time) %>% summarise(n = n(), pct_ever_use = round(100 * mean(ever_use), 1), .groups = "drop")
+
+m_ever <- list(
+  unadjusted     = glm(ever_use ~ group * time, binomial, df_combined),
+  age_gender     = glm(ever_use ~ group * time + age + gender, binomial, df_combined),
+  with_interviewer = glmer(ever_use ~ group * time + age + gender + (1 | interviewer), df_combined, binomial))
+map_dfr(m_ever, ~ { ct <- coef(summary(.x)); tibble(term = c("time", "group:time"), estimate = ct[c("time", "group:time"), 1],
+                                                    OR = exp(estimate), p = ct[c("time", "group:time"), 4]) }, .id = "model")
+```
+
+## Reporting checks (Appendix Table S8)
+
+```{r}
+#| label: reporting-checks
+# Everyone who reported past-year use also reported lifetime use, so lifetime use cannot enter the
+# past-year model as a covariate; including it is equivalent to restricting to admitted lifetime users.
+with(df_combined, table(past_year = bb_farm_last_year_num, lifetime = ever_use))
+
+# (a) Past-year use among admitted lifetime users. Respondents who concealed any use, or a sample with
+#     fewer lifetime users, drop out of this comparison entirely.
+d_ever <- df_combined %>% filter(ever_use == 1)
+d_ever %>% group_by(group, time) %>% summarise(n = n(), users = sum(bb_farm_last_year_num),
+                                               pct = round(100 * mean(bb_farm_last_year_num), 1), .groups = "drop")
+did_row <- function(m, label) {
+  if (inherits(m, "logistf")) { i <- which(names(coef(m)) == "group:time"); return(tibble(model = label, estimate = coef(m)[i], p = m$prob[i])) }
+  ct <- coef(summary(m)); tibble(model = label, estimate = ct["group:time", 1], p = ct["group:time", 4]) }
+s8_use <- bind_rows(
+  did_row(glm(bb_farm_last_year_num ~ group * time, binomial, d_ever), "Lifetime users: unadjusted"),
+  did_row(logistf(bb_farm_last_year_num ~ group * time, data = d_ever), "Lifetime users: Firth"),
+  did_row(logistf(bb_farm_last_year_num ~ group * time + age + gender, data = d_ever), "Lifetime users: Firth, age and gender"),
+  did_row(glmer(bb_farm_last_year_num ~ group * time + age + gender + (1 | interviewer), d_ever, binomial),
+          "Lifetime users: age, gender and interviewer"))
+s8_use
+
+# (b) Concealment scenarios: add hidden past-year users to the 2025 treatment sample
+cell_counts <- df_combined %>% group_by(group, time) %>%
+  summarise(n = n(), users = sum(bb_farm_last_year_num), ever = sum(ever_use), .groups = "drop") %>% arrange(time, group)
+did_cells <- function(users) { cc <- cell_counts; cc$users <- users
+  ct <- coef(summary(glm(cbind(users, n - users) ~ group * time, binomial, cc)))["group:time", ]; c(estimate = ct[1], p = ct[4]) }
+tp <- which(cell_counts$group == 1 & cell_counts$time == 1)
+odds <- with(cell_counts, ever / (n - ever)); names(odds) <- paste(cell_counts$group, cell_counts$time)
+exp_odds <- odds["1 0"] * odds["0 1"] / odds["0 0"]
+missing_parallel  <- round(exp_odds / (1 + exp_odds) * cell_counts$n[tp] - cell_counts$ever[tp])   # lifetime use changed as in control
+missing_unchanged <- round(with(cell_counts, ever[group == 1 & time == 0] / n[group == 1 & time == 0]) * cell_counts$n[tp] - cell_counts$ever[tp])  # no change
+rates <- c(observed_treatment_2025 = 7 / 120, control_2025 = 22 / 96, treatment_2022 = 67 / 225, all = 1)
+s8_scenarios <- expand_grid(missing = c(missing_parallel, missing_unchanged), rate_name = names(rates)) %>%
+  mutate(rate = rates[rate_name], hidden = round(missing * rate),
+         pct_past_year = round(100 * (cell_counts$users[tp] + hidden) / cell_counts$n[tp], 1),
+         res = map(hidden, ~ { u <- cell_counts$users; u[tp] <- u[tp] + .x; did_cells(u) }),
+         estimate = map_dbl(res, 1), p = map_dbl(res, 2)) %>% select(-res)
+s8_scenarios
+tipping <- function(rule) { for (h in 0:cell_counts$n[tp]) { u <- cell_counts$users; u[tp] <- u[tp] + h; if (rule(did_cells(u))) return(h) }; NA }
+h_ns <- tipping(function(r) r[2] > 0.05); h_zero <- tipping(function(r) r[1] >= 0)
+c(hidden_for_p_over_0.05 = h_ns, prevalence = round(100 * (cell_counts$users[tp] + h_ns) / cell_counts$n[tp], 1),
+  hidden_for_zero_difference = h_zero, prevalence_zero = round(100 * (cell_counts$users[tp] + h_zero) / cell_counts$n[tp], 1))
+
+# (c) Gift exchange: the same checks (nearly all givers and receivers reported lifetime use)
+df_combined <- df_combined %>% mutate(give = as.numeric(as.character(give_bb)), receive = as.numeric(as.character(receive_bb)))
+d_ever <- df_combined %>% filter(ever_use == 1)
+with(df_combined, table(give, ever_use)); with(df_combined, table(receive, ever_use))
+s8_gift <- map_dfr(c(give = "give", receive = "receive"), function(v) {
+  fo <- as.formula(paste(v, "~ group * time + age + gender"))
+  bind_rows(did_row(glm(fo, binomial, df_combined), "All respondents"),
+            did_row(glm(update(fo, . ~ . + ever_use), binomial, df_combined), "All respondents, adjusted for lifetime use"),
+            did_row(glm(fo, binomial, d_ever), "Lifetime users only"),
+            did_row(glmer(update(fo, . ~ . + (1 | interviewer)), d_ever, binomial, control = glmerControl(optimizer = "bobyqa")),
+                    "Lifetime users only, with interviewer")) }, .id = "outcome") %>% mutate(OR = exp(estimate))
+s8_gift
+write_csv(bind_rows(s8_use %>% mutate(outcome = "past-year use"), s8_gift), "output/table-S8-reporting-checks.csv")
+write_csv(s8_scenarios, "output/table-S8-concealment-scenarios.csv")
+```
+
+## Remaining users: stopping and switching
+
+```{r}
+#| label: switching
+table(pre_control$phan_4_su_dung_mat_gau_ban_da_ngung_han_viec_su_dung_mat_gau_chua)
+table(pre_treatment$phan_4_su_dung_mat_gau_ban_da_ngung_han_viec_su_dung_mat_gau_chua)
+table(post_control$have_you_stopped_using_bear_bile_permanently)
+table(post_treatment$have_you_stopped_using_bear_bile_permanently)
+
+# Considered switching (asked only of respondents who said they still use bear bile)
+for (nm in c("post_control", "post_treatment")) {
+  d <- get(nm); cat("\n==", nm, "==\n")
+  print(table(d$have_you_considered_switching_to_herbal_medicine_instead_of_farmed_or_wild_bear_bile))
+  print(d %>% select(starts_with("why_have_you_considered_switching_to_herbal_medicine_")) %>%
+          summarise(across(everything(), ~ sum(.x, na.rm = TRUE))) %>% pivot_longer(everything()))
+  print(table(d$have_you_considered_switching_to_synthetic_bear_bile_instead_of_farmed_or_wild_bear_bile))
+}
+```
+
+# Medicine used
+
+```{r}
+#| label: medicine
+# Share using Western and/or non-animal mixed medicine, by site and round
+df_combined %>% group_by(group, time) %>%
+  summarise(n = n(), pct_western_or_mixed_non_animal = mean(med_numeric) * 100, .groups = "drop")
+
+# Main model: adjusts for age and gender only. Bear bile use and gifting are left out because
+# they changed during the campaign; adjusting for them distorts the group x time comparison.
+m6_main <- glm(med_numeric ~ group * time + age_squared + gender, family = binomial, data = df_combined)
+# Original specification, for comparison
+m6_orig <- glm(med_numeric ~ group * time + age_squared + bb_farm_last_year_num + gender + give_bb + receive_bb,
+               family = binomial, data = df_combined)
+summary(m6_main)
+```
+
+# Gifting (Figure 4)
+
+```{r}
+#| label: gifting
+#| fig-width: 9
+#| fig-height: 6
+
+# give_bb / receive_bb are factors coded "0"/"1" ("Have you EVER given / received bear bile as a gift?")
+df_gift <- df_combined %>%
+  mutate(give    = as.numeric(as.character(give_bb)),
+         receive = as.numeric(as.character(receive_bb)),
+         site    = factor(ifelse(group == 1, "Treatment", "Control"), levels = c("Control", "Treatment")),
+         round   = factor(ifelse(time == 1, "Post", "Pre"), levels = c("Pre", "Post"))) %>%
+  dplyr::filter(!is.na(age), !is.na(gender))
+
+# Sample composition by site and round (gender: 1 = woman)
+df_gift %>%
+  group_by(site, round) %>%
+  summarise(n = n(), median_age = median(age), pct_55plus = mean(age >= 55) * 100,
+            pct_women = mean(gender) * 100,
+            ever_given = mean(give, na.rm = TRUE) * 100,
+            ever_received = mean(receive, na.rm = TRUE) * 100, .groups = "drop")
+
+# ---- gift-models ----
+
+# Unadjusted and age/gender-adjusted difference-in-differences models.
+# group * time: 'time' = change in the control commune; 'group:time' = additional change in the treatment commune.
+gift_models <- list(
+  give_unadj    = glm(give ~ group * time, family = binomial, data = df_gift),
+  give_adj      = glm(give ~ group * time + age + gender, family = binomial, data = df_gift),
+  receive_unadj = glm(receive ~ group * time, family = binomial, data = df_gift),
+  receive_adj   = glm(receive ~ group * time + age + gender, family = binomial, data = df_gift)
+)
+
+gift_coefs <- imap_dfr(gift_models, function(m, nm) {
+  ci <- suppressMessages(confint.default(m))   # Wald 95% CI
+  tibble(model = nm, term = names(coef(m)), estimate = coef(m),
+         OR = exp(coef(m)), OR_lower = exp(ci[, 1]), OR_upper = exp(ci[, 2]),
+         p = coef(summary(m))[, 4], n = nobs(m), AIC = AIC(m))
+})
+
+gift_coefs %>%
+  dplyr::filter(term %in% c("time", "group:time")) %>%
+  mutate(across(c(estimate, OR, OR_lower, OR_upper), ~ round(.x, 2)), p = signif(p, 2))
+
+# ---- gift-standardized ----
+
+# Age- and gender-standardized prevalence for each site x round (g-computation):
+# predict for every respondent in the pooled sample as if they were in each cell, then average.
+# 95% CIs from a nonparametric bootstrap (resampling respondents within each site x round).
+cells <- expand.grid(group = 0:1, time = 0:1)
+
+std_prev <- function(model, data) {
+  sapply(seq_len(nrow(cells)), function(i) {
+    nd <- data; nd$group <- cells$group[i]; nd$time <- cells$time[i]
+    mean(predict(model, newdata = nd, type = "response"))
+  })
+}
+
+boot_std <- function(outcome, data, B = 1000, seed = 2025) {
+  set.seed(seed)
+  fo <- as.formula(paste(outcome, "~ group * time + age + gender"))
+  d <- data %>% dplyr::filter(!is.na(.data[[outcome]]))
+  est <- std_prev(glm(fo, family = binomial, data = d), d)
+  reps <- replicate(B, {
+    db <- d %>% group_by(group, time) %>% slice_sample(prop = 1, replace = TRUE) %>% ungroup()
+    std_prev(suppressWarnings(glm(fo, family = binomial, data = db)), db)
+  })
+  cells %>% mutate(outcome = outcome, estimate = est * 100,
+                   lower = apply(reps, 1, quantile, 0.025) * 100,
+                   upper = apply(reps, 1, quantile, 0.975) * 100)
+}
+
+raw_prev <- function(outcome, data) {
+  data %>% dplyr::filter(!is.na(.data[[outcome]])) %>%
+    group_by(group, time) %>%
+    summarise(k = sum(.data[[outcome]]), n = n(), .groups = "drop") %>%
+    mutate(outcome = outcome, estimate = k / n * 100,
+           # Wilson 95% CI
+           lower = 100 * (k / n + 1.96^2 / (2 * n) - 1.96 * sqrt(k / n * (1 - k / n) / n + 1.96^2 / (4 * n^2))) / (1 + 1.96^2 / n),
+           upper = 100 * (k / n + 1.96^2 / (2 * n) + 1.96 * sqrt(k / n * (1 - k / n) / n + 1.96^2 / (4 * n^2))) / (1 + 1.96^2 / n))
+}
+
+gift_prev <- bind_rows(
+  bind_rows(raw_prev("give", df_gift), raw_prev("receive", df_gift)) %>% mutate(type = "Observed"),
+  bind_rows(boot_std("give", df_gift), boot_std("receive", df_gift)) %>% mutate(type = "Adjusted for age and gender")
+) %>%
+  mutate(site = factor(ifelse(group == 1, "Treatment (Quỳnh Lương)", "Control (Quỳnh Thọ)"),
+                       levels = c("Control (Quỳnh Thọ)", "Treatment (Quỳnh Lương)")),
+         round = factor(ifelse(time == 1, "Post (2025)", "Pre (2022)"), levels = c("Pre (2022)", "Post (2025)")),
+         outcome = factor(ifelse(outcome == "give", "Has ever given bear bile", "Has ever received bear bile"),
+                          levels = c("Has ever given bear bile", "Has ever received bear bile")),
+         type = factor(type, levels = c("Observed", "Adjusted for age and gender")))
+
+gift_prev %>% dplyr::select(outcome, type, site, round, estimate, lower, upper) %>%
+  mutate(across(c(estimate, lower, upper), ~ round(.x, 1))) %>% arrange(outcome, type, site, round)
+
+# ---- gift-figure ----
+
+pd <- position_dodge(width = 0.45)
+p_gift <- ggplot(gift_prev, aes(x = site, y = estimate, colour = round)) +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.12, linewidth = 1.1, position = pd) +
+  geom_point(size = 3.2, position = pd) +
+  facet_grid(type ~ outcome) +
+  scale_colour_manual(values = c("Pre (2022)" = "#1F3B4D", "Post (2025)" = "#D9534F")) +
+  scale_y_continuous(limits = c(0, NA), expand = expansion(mult = c(0, 0.05))) +
+  labs(x = NULL, y = "Percent of respondents (95% CI)", colour = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom",
+        panel.background = element_rect(fill = "gray97", colour = NA),
+        strip.text = element_text(face = "bold"))
+p_gift
+ggsave("output/figure-4-gifting.png", p_gift, width = 9, height = 6, dpi = 600, bg = "white")
+
+# ---- gift-table ----
+
+if (requireNamespace("gt", quietly = TRUE)) {
+  lab <- c(time = "Change over time in control commune (post vs pre)",
+           `group:time` = "Additional change in treatment commune (campaign effect)")
+  tab_gift <- gift_coefs %>%
+    dplyr::filter(term %in% names(lab)) %>%
+    mutate(Outcome = ifelse(grepl("^give", model), "Has ever given bear bile", "Has ever received bear bile"),
+           Model = ifelse(grepl("adj$", model) & !grepl("unadj", model), "Adjusted (age, gender)", "Unadjusted"),
+           Term = lab[term],
+           `OR (95% CI)` = sprintf("%.2f (%.2f–%.2f)", OR, OR_lower, OR_upper),
+           p = ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))) %>%
+    dplyr::select(Outcome, Model, Term, `OR (95% CI)`, p, n)
+  gt_gift <- gt::gt(tab_gift, groupname_col = "Outcome") %>%
+    gt::tab_header(title = "Table X. Giving and receiving bear bile: logistic regression, unadjusted and adjusted for age and gender") %>%
+    gt::tab_source_note("Odds ratios from logistic regression with commune × survey round interaction. Wald 95% confidence intervals.")
+  gt_gift
+  gt::gtsave(gt_gift, "output/table-gifting.docx")
+}
+```
+
+# Beliefs
+
+## Figure 5: belief means and interviewer-adjusted tests
+
+```{r}
+#| label: figure-5
+#| fig-width: 10
+#| fig-height: 11
+
+# Figure 5: mean agreement with each belief statement (1 = strongly disagree, 5 = strongly agree),
+# "don't know" excluded, by commune and survey round.
+# The earlier version computed as.numeric() on the factors, which returns each answer's position in
+# the factor's level list rather than its Likert value. Level order differed between the Vietnamese
+# (pre) and English (post) data, so the plotted means were wrong. Here values come from the labels.
+
+belief_items <- c(
+  belief_farmed_medicinal = "Farmed bear bile has medicinal value",
+  belief_wild_medicinal   = "Wild bear bile/bear gallbladder has medicinal value",
+  belief_buy_wild         = "It is easy to find places to buy wild bear bile/bear gallbladder",
+  belief_buy_farm         = "It is easy to find places to buy farmed bear bile/bear gallbladder",
+  belief_give_respect     = "A gift of bear bile shows respect",
+  belief_give_care        = "A gift of bear bile shows caring",
+  belief_find_wild        = "Bears are common to find in the wild",
+  belief_harm_wild        = "Using bear bile does not harm bears in the wild")
+
+cells <- list(pre_control = pre_control, pre_treatment = pre_treatment,
+              post_control = post_control, post_treatment = post_treatment)
+
+belief_long <- imap_dfr(cells, function(d, nm) {
+  map_dfr(names(belief_items), function(v) tibble(
+    cell = nm, item = v,
+    value = suppressWarnings(as.numeric(as.character(d[[v]]))),   # label "1"-"5"; NA = don't know
+    age = d$age, gender = d$gender, group = d$group, time = d$time,
+    interviewer = code_interviewer(if (grepl("^pre", nm)) d$interview_details_ten_viet_tat_cua_nguoi_phong_van else d$interviewer_initials, "A")))
+}) %>%
+  mutate(site = factor(ifelse(group == 1, "Treatment", "Control"), levels = c("Control", "Treatment")),
+         round = factor(ifelse(time == 1, "Post (2025)", "Pre (2022)"), levels = c("Pre (2022)", "Post (2025)")))
+
+belief_means <- belief_long %>%
+  group_by(item, site, round) %>%
+  summarise(n = sum(!is.na(value)), pct_dk = mean(is.na(value)) * 100,
+            estimate = mean(value, na.rm = TRUE), se = sd(value, na.rm = TRUE) / sqrt(n),
+            lower = estimate - qt(0.975, n - 1) * se, upper = estimate + qt(0.975, n - 1) * se,
+            .groups = "drop")
+
+# group x time test for each item: ordinal logistic regression, "don't know" excluded,
+# adjusted for age² and gender, with a random intercept for interviewer (ordinal::clmm)
+belief_tests <- belief_long %>%
+  dplyr::filter(!is.na(value)) %>%
+  group_by(item) %>%
+  group_modify(~ {
+    x <- .x %>% dplyr::filter(!is.na(age), !is.na(gender)) %>%
+      mutate(o = ordered(value, levels = 1:5), age_sq_k = age^2 / 1000, interviewer = factor(interviewer))
+    m <- ordinal::clmm(o ~ group * time + age_sq_k + gender + (1 | interviewer), data = x)
+    ct <- coef(summary(m))
+    tibble(did_logodds = ct["group:time", 1], did_p = ct["group:time", 4])
+  }) %>% ungroup()
+
+fmt_p <- function(p) ifelse(p < 0.001, "p < 0.001", paste0("p = ", formatC(p, format = "f", digits = 3)))
+belief_plot <- belief_means %>%
+  left_join(belief_tests, by = "item") %>%
+  mutate(label = factor(paste0(belief_items[item], "\nDifference in change, treatment vs control: ", fmt_p(did_p)),
+                        levels = paste0(belief_items, "\nDifference in change, treatment vs control: ",
+                                        fmt_p(belief_tests$did_p[match(names(belief_items), belief_tests$item)]))))
+
+segs <- belief_plot %>% dplyr::select(label, site, round, estimate) %>%
+  pivot_wider(names_from = round, values_from = estimate)
+
+likert_labels <- c("1" = "Strongly\ndisagree", "2" = "Disagree", "3" = "Neither agree\nnor disagree",
+                   "4" = "Agree", "5" = "Strongly\nagree")
+
+p_fig5 <- ggplot(belief_plot, aes(y = site, colour = site)) +
+  geom_segment(data = segs, aes(y = site, yend = site, x = `Pre (2022)`, xend = `Post (2025)`, colour = site),
+               linewidth = 0.8, alpha = 0.5, arrow = arrow(length = unit(2, "mm"), type = "closed")) +
+  geom_errorbarh(aes(xmin = lower, xmax = upper), height = 0.25, linewidth = 0.8) +
+  geom_point(aes(x = estimate, shape = round), size = 3.2, stroke = 1, fill = "white") +
+  scale_colour_manual(values = c(Control = "darkorange", Treatment = "darkgreen"), name = "Commune") +
+  scale_shape_manual(values = c("Pre (2022)" = 21, "Post (2025)" = 16), name = "Survey") +
+  scale_x_continuous(breaks = 1:5, labels = likert_labels, limits = c(1, 5)) +
+  facet_wrap(~ label, ncol = 1) +
+  labs(x = "Mean level of agreement (95% CI), excluding \"don't know\"", y = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(strip.text = element_text(face = "bold", hjust = 0, size = 10),
+        axis.text.y = element_text(face = "bold"),
+        panel.grid.minor = element_blank(), panel.grid.major.y = element_blank(),
+        panel.spacing = unit(0.6, "lines"), legend.position = "right")
+
+p_fig5
+ggsave("output/figure-5-beliefs.png", p_fig5, width = 10, height = 11, dpi = 600, bg = "white")
+ggsave("output/figure-5-beliefs.tiff", p_fig5, width = 10, height = 11, dpi = 600, bg = "white", compression = "lzw")
+
+# values behind the figure, including the share answering "don't know"
+belief_plot %>% dplyr::select(item, site, round, n, pct_dk, estimate, lower, upper, did_logodds, did_p) %>%
+  mutate(across(c(pct_dk, estimate, lower, upper, did_logodds), ~ round(.x, 2)), did_p = signif(did_p, 3)) %>%
+  write_csv("output/figure-5-beliefs-values.csv")
+```
+
+## "Bears are easy to find in the wild" (binary model)
+
+```{r}
+#| label: find-wild
+df_combined %>% group_by(group, time) %>%
+  summarise(pct_disagree = mean(find_wild_disagree) * 100,
+            pct_dont_know = mean(find_wild_collapsed == "DK") * 100, .groups = "drop")
+
+# m8: 1 = disagree/strongly disagree that "Bears are easy/common to find in the wild"
+m8 <- glm(find_wild_disagree ~ group * time + bb_farm_last_year_num + age_squared + medicine_used_collapsed +
+            gender + give_bb + receive_bb, family = binomial, data = df_combined)
+summary(m8)
+```
+
+## "Farmed bear bile is easy to buy"
+
+```{r}
+#| label: buy-farm
+bf <- as.character(df_combined$belief_buy_farm)   # 1-5, NA = don't know
+df_combined <- df_combined %>%
+  mutate(buy_farm_ord = ordered(bf, levels = c("1", "2", "3", "4", "5")),
+         buy_farm_agree = as.numeric(bf %in% c("4", "5")))
+
+df_combined %>% group_by(group, time) %>%
+  summarise(mean_excl_dk = mean(as.numeric(bf[!is.na(bf)])), pct_agree = mean(buy_farm_agree) * 100,
+            pct_dont_know = mean(is.na(bf)) * 100, .groups = "drop")
+
+# m9: ordinal model of agreement (1-5), "don't know" excluded. The original m9 placed "DK" as the
+# lowest ordered level, below "strongly disagree", which an ordinal model cannot interpret.
+m9 <- polr(buy_farm_ord ~ group * time + bb_farm_last_year_num + age_sq_k + medicine_grouped + gender +
+             give_bb + receive_bb, data = df_combined, Hess = TRUE)
+# check: agree/strongly agree vs everything else (including don't know)
+m9_bin <- glm(buy_farm_agree ~ group * time + bb_farm_last_year_num + age_squared + medicine_grouped + gender +
+                give_bb + receive_bb, family = binomial, data = df_combined)
+summary(m9)
+```
+
+## "Using bear bile does not harm bears in the wild": sensitivity models
+
+```{r}
+#| label: harm
+df_combined <- df_combined %>%
+  mutate(harm_chr = as.character(belief_harm_wild),
+         harm_collapsed = factor(case_when(harm_chr %in% c("1", "2") ~ "Disagree",
+                                           harm_chr == "3" ~ "Neutral",
+                                           harm_chr %in% c("4", "5") ~ "Agree",
+                                           TRUE ~ "DK"),
+                                 levels = c("DK", "Disagree", "Neutral", "Agree")))
+# "Disagree" with "Using bear bile does not harm bears in the wild" = believes use harms bears
+df_combined %>% group_by(group, time) %>%
+  summarise(pct_believe_harm = mean(harm_collapsed == "Disagree") * 100,
+            pct_dont_know = mean(harm_collapsed == "DK") * 100, .groups = "drop")
+
+# m10 as originally specified: "don't know" removed; 1 = strongly disagree
+df_harm <- df_combined %>% dplyr::filter(harm_collapsed != "DK") %>%
+  mutate(harm_strong = as.numeric(harm_chr == "1"))
+m10 <- glm(harm_strong ~ group * time + bb_farm_last_year_num + age_squared + medicine_grouped + gender +
+             give_bb + receive_bb, family = binomial, data = df_harm)
+summary(m10)
+
+# m11: multinomial, reference = don't know. Rescaled age² gives stable standard errors
+# (the unscaled version produced artificially small standard errors and p-values).
+m11 <- multinom(harm_collapsed ~ group * time + bb_farm_last_year_num + age_sq_k + medicine_grouped +
+                  gender + give_bb + receive_bb, data = df_combined, trace = FALSE)
+m11_z <- summary(m11)$coefficients / summary(m11)$standard.errors
+m11_tab <- tibble(response = rep(rownames(m11_z), each = 3), term = rep(c("group", "time", "group:time"), 3),
+                  estimate = as.vector(t(summary(m11)$coefficients[, c("group", "time", "group:time")])),
+                  p = as.vector(t((2 * pnorm(abs(m11_z), lower.tail = FALSE))[, c("group", "time", "group:time")])))
+m11_tab
+```
+
+## Gift as respect or caring
+
+```{r}
+#| label: gift-beliefs
+gift_belief <- map_dfr(c(respect = "belief_give_respect", caring = "belief_give_care"), function(v) {
+  x <- as.character(df_combined[[v]])
+  d <- df_combined %>% mutate(ord = ordered(x, levels = c("1", "2", "3", "4", "5")), agree = as.numeric(x %in% c("4", "5")))
+  bind_rows(did_rows(polr(ord ~ group * time + age_sq_k + gender, data = d, Hess = TRUE), paste(v, "ordinal (DK excluded)")),
+            did_rows(glm(agree ~ group * time + age_sq_k + gender, family = binomial, data = d), paste(v, "agree vs all else")))
+})
+gift_belief
+
+df_combined %>% group_by(group, time) %>%
+  summarise(respect_pct_agree = mean(as.character(belief_give_respect) %in% c("4", "5")) * 100,
+            caring_pct_agree = mean(as.character(belief_give_care) %in% c("4", "5")) * 100, .groups = "drop")
+```
+
+# Interviewer effects and robustness (Appendix Tables S5 and S6)
+
+Every model is refitted with an interviewer random intercept (primary) and interviewer fixed effects (check), plus a sensitivity coding (`interviewer_B`) that keeps each Vinh University student separate and leaves two assumed typos uncorrected. Firth models cannot take random effects, so Table 5 is refitted with interviewer fixed effects in `logistf` and checked against `blme::bglmer`.
+
+```{r}
+#| label: interviewer-robustness
+## Interviewer-adjusted versions of every main model
+## For each outcome: original model | + interviewer random intercept (primary) | + interviewer fixed effects (check)
+## Coding B (alternative interviewer merges) is run as a further sensitivity check.
+
+d <- df_combined %>%
+  mutate(age_sq_k = age^2 / 1000,
+         give = as.numeric(as.character(give_bb)), receive = as.numeric(as.character(receive_bb)),
+         give_bb = relevel(factor(give_bb), ref = "0"), receive_bb = relevel(factor(receive_bb), ref = "0"),
+         med_numeric = ifelse(medicine_used_collapsed %in% c("Western", "Mixed_non_animal"), 1, 0),
+         use = bb_farm_last_year_num)
+
+## ---- helpers ---------------------------------------------------------------
+pull_did <- function(m) {
+  if (inherits(m, "logistf")) { i <- which(names(coef(m)) == "group:time"); return(c(est = coef(m)[i], se = sqrt(diag(vcov(m)))[i], p = m$prob[i])) }
+  if (inherits(m, "clmm") || inherits(m, "clm")) { ct <- coef(summary(m)); r <- ct["group:time", ]; return(c(est = r[1], se = r[2], p = r[4])) }
+  if (inherits(m, "polr")) { ct <- coef(summary(m)); r <- ct["group:time", ]; return(c(est = r[1], se = r[2], p = 2 * pnorm(abs(r[3]), lower.tail = FALSE))) }
+  ct <- coef(summary(m)); r <- ct["group:time", ]; c(est = r[1], se = r[2], p = r[4])
+}
+icc_latent <- function(m) { v <- as.numeric(VarCorr(m)[[1]][1]); if (inherits(m, "clmm")) v <- m$ST[[1]][1]^2; v / (v + pi^2 / 3) }
+row_out <- function(outcome, spec, m, n) {
+  x <- pull_did(m); tibble(outcome, spec, n = n, did = unname(x[1]), se = unname(x[2]), OR = exp(unname(x[1])), p = unname(x[3]))
+}
+
+res <- list(); iccs <- list()
+
+## ---- 1. Bear bile use: Table 3 (site x round only) -----------------------
+f0 <- use ~ group * time
+m_glm <- glm(f0, binomial, d)
+m_re  <- glmer(update(f0, . ~ . + (1 | interviewer)), d, binomial)
+m_fe  <- logistf(update(f0, . ~ . + interviewer), data = d)   # Firth, as in the manuscript
+m_reB <- glmer(update(f0, . ~ . + (1 | interviewer_B)), d, binomial)
+res$use3 <- bind_rows(row_out("Use (Table 3)", "Original", m_glm, nobs(m_glm)),
+                      row_out("Use (Table 3)", "Interviewer RE", m_re, nobs(m_re)),
+                      row_out("Use (Table 3)", "Interviewer FE (Firth)", m_fe, nobs(m_fe)),
+                      row_out("Use (Table 3)", "Interviewer RE, coding B", m_reB, nobs(m_reB)))
+iccs$use <- icc_latent(m_re)
+
+## ---- 2. Bear bile use: Table 5 covariate model (Firth) -------------------
+d5 <- d %>% filter(!is.na(medicine_used_collapsed), !is.na(find_wild_collapsed), !is.na(give_bb), !is.na(receive_bb), !is.na(age), !is.na(gender)) %>%
+  mutate(age_sq_100 = age^2 / 100) %>% droplevels()
+f5 <- use ~ group * time + age_sq_100 + medicine_used_collapsed + gender + find_wild_collapsed + give_bb + receive_bb
+m5_firth  <- logistf(f5, data = d5)
+m5_firthF <- logistf(update(f5, . ~ . + interviewer), data = d5)
+m5_bre    <- bglmer(update(f5, . ~ . + (1 | interviewer)), d5, binomial, fixef.prior = normal(sd = 10))   # weakly-regularised RE model
+res$use5 <- bind_rows(row_out("Use (Table 5)", "Original (Firth)", m5_firth, nrow(d5)),
+                      row_out("Use (Table 5)", "Interviewer RE (weak prior)", m5_bre, nrow(d5)),
+                      row_out("Use (Table 5)", "Interviewer FE (Firth)", m5_firthF, nrow(d5)))
+table5_compare <- tibble(term = names(coef(m5_firth)), firth = coef(m5_firth), firth_interviewerFE = coef(m5_firthF)[names(coef(m5_firth))],
+                         p_firth = m5_firth$prob, p_interviewerFE = m5_firthF$prob[names(coef(m5_firth))])
+
+## ---- 3. Medicine (m6, age/gender adjusted) --------------------------------
+dm <- d %>% filter(!is.na(age), !is.na(gender), !is.na(medicine_used_collapsed))
+fm <- med_numeric ~ group * time + age_sq_k + gender
+m6 <- glm(fm, binomial, dm); m6r <- glmer(update(fm, . ~ . + (1 | interviewer)), dm, binomial)
+m6f <- glm(update(fm, . ~ . + interviewer), binomial, dm)
+res$med <- bind_rows(row_out("Western/non-animal medicine", "Original", m6, nobs(m6)),
+                     row_out("Western/non-animal medicine", "Interviewer RE", m6r, nobs(m6r)),
+                     row_out("Western/non-animal medicine", "Interviewer FE", m6f, nobs(m6f)))
+iccs$medicine <- icc_latent(m6r)
+
+## ---- 4. Gifting (age/gender adjusted) -------------------------------------
+for (v in c("give", "receive")) {
+  dg <- d %>% filter(!is.na(.data[[v]]), !is.na(age), !is.na(gender))
+  fg <- as.formula(paste(v, "~ group * time + age + gender"))
+  a <- glm(fg, binomial, dg); b <- glmer(update(fg, . ~ . + (1 | interviewer)), dg, binomial,
+                                         control = glmerControl(optimizer = "bobyqa")); cc <- glm(update(fg, . ~ . + interviewer), binomial, dg)
+  lab <- if (v == "give") "Ever given bear bile" else "Ever received bear bile"
+  res[[v]] <- bind_rows(row_out(lab, "Original", a, nobs(a)), row_out(lab, "Interviewer RE", b, nobs(b)), row_out(lab, "Interviewer FE", cc, nobs(cc)))
+  iccs[[v]] <- icc_latent(b)
+}
+
+## ---- 5. Beliefs: ordinal, DK excluded, age²/gender adjusted ---------------
+belief_items <- c(belief_farmed_medicinal = "Farmed bile has medicinal value", belief_wild_medicinal = "Wild bile has medicinal value",
+  belief_buy_wild = "Easy to buy wild bile", belief_buy_farm = "Easy to buy farmed bile", belief_give_respect = "Gift shows respect",
+  belief_give_care = "Gift shows caring", belief_find_wild = "Bears common in the wild", belief_harm_wild = "Use does not harm wild bears")
+cells <- list(pre_control, pre_treatment, post_control, post_treatment)
+belief_wide <- map_dfc(names(belief_items), function(v) setNames(tibble(unlist(map(cells, ~ suppressWarnings(as.numeric(as.character(.x[[v]])))))), v))
+stopifnot(nrow(belief_wide) == nrow(d))
+db_all <- bind_cols(d %>% select(group, time, age, gender, age_sq_k, interviewer, interviewer_B), belief_wide)
+
+res$beliefs <- map_dfr(names(belief_items), function(v) {
+  x <- db_all %>% filter(!is.na(.data[[v]]), !is.na(age), !is.na(gender)) %>% mutate(o = ordered(.data[[v]], levels = 1:5)) %>% droplevels()
+  a <- polr(o ~ group * time + age_sq_k + gender, x, Hess = TRUE)
+  b <- clmm(o ~ group * time + age_sq_k + gender + (1 | interviewer), data = x)
+  cc <- clm(o ~ group * time + age_sq_k + gender + interviewer, data = x)   # clm is more stable than polr with small interviewer groups
+  bB <- clmm(o ~ group * time + age_sq_k + gender + (1 | interviewer_B), data = x)
+  iccs[[paste0("belief: ", belief_items[v])]] <<- icc_latent(b)
+  bind_rows(row_out(belief_items[v], "Original", a, nrow(x)), row_out(belief_items[v], "Interviewer RE", b, nrow(x)),
+            row_out(belief_items[v], "Interviewer FE", cc, nrow(x)), row_out(belief_items[v], "Interviewer RE, coding B", bB, nrow(x)))
+})
+
+## ---- 6. "Don't know" responses ---------------------------------------------
+db_long <- db_all %>% mutate(id = row_number()) %>% pivot_longer(all_of(names(belief_items)), names_to = "item", values_to = "value") %>%
+  mutate(dk = as.numeric(is.na(value)))
+# DK share by interviewer (descriptive)
+dk_by_interviewer <- db_long %>% mutate(site = ifelse(group == 1, "Treatment", "Control"), round = ifelse(time == 1, "2025", "2022")) %>%
+  group_by(round, site, interviewer) %>% summarise(n_respondents = n_distinct(id), pct_dk = round(mean(dk) * 100, 1), .groups = "drop") %>%
+  arrange(round, site, desc(n_respondents))
+dk_cell <- db_long %>% group_by(group, time) %>% summarise(pct_dk = mean(dk) * 100, .groups = "drop")
+# DK model: respondent-level count of DK answers out of 8 (binomial), with/without interviewer
+dk_resp <- db_long %>% group_by(id, group, time, age, gender, age_sq_k, interviewer, interviewer_B) %>% summarise(n_dk = sum(dk), .groups = "drop") %>%
+  filter(!is.na(age), !is.na(gender))
+dk_a <- glmer(cbind(n_dk, 8 - n_dk) ~ group * time + age_sq_k + gender + (1 | id), dk_resp, binomial, control = glmerControl(optimizer = "bobyqa"))
+dk_b <- glmer(cbind(n_dk, 8 - n_dk) ~ group * time + age_sq_k + gender + (1 | interviewer) + (1 | id), dk_resp, binomial, control = glmerControl(optimizer = "bobyqa"))
+res$dk <- bind_rows(row_out("\"Don't know\" responses (of 8)", "Original", dk_a, nrow(dk_resp)),
+                    row_out("\"Don't know\" responses (of 8)", "Interviewer RE", dk_b, nrow(dk_resp)))
+iccs$dont_know <- as.numeric(VarCorr(dk_b)$interviewer) / (sum(sapply(VarCorr(dk_b), as.numeric)) + pi^2 / 3)
+# likelihood-ratio test of the interviewer variance component for DK and for each main outcome
+lrt <- function(full, reduced) { s <- anova(full, reduced); s$`Pr(>Chisq)`[2] }
+interviewer_lrt <- c(dont_know = lrt(dk_b, dk_a), use = lrt(m_re, m_glm))
+
+## ---- output ------------------------------------------------------------------
+all_res <- bind_rows(res) %>% mutate(across(c(did, se, OR), ~ round(.x, 2)), p = signif(p, 2))
+icc_tab <- tibble(outcome = names(iccs), icc_latent = round(unlist(iccs), 3))
+write.csv(all_res, "output/table-S5-interviewer-robustness.csv", row.names = FALSE)
+write.csv(icc_tab, "output/interviewer-icc.csv", row.names = FALSE)
+write.csv(dk_by_interviewer, "output/table-S6-dont-know-by-interviewer.csv", row.names = FALSE)
+write.csv(table5_compare %>% mutate(across(where(is.numeric), ~ signif(.x, 3))), "output/table5-firth-vs-interviewerFE.csv", row.names = FALSE)
+print(as.data.frame(all_res)); print(icc_tab); print(interviewer_lrt); print(as.data.frame(dk_by_interviewer)); print(dk_cell)
+print(as.data.frame(table5_compare %>% mutate(across(where(is.numeric), ~ round(.x, 3)))))
+```
+
+# Crosswise model (Appendix Table S7)
+
+```{r}
+#| label: crosswise
+## Crosswise model check: pre and post surveys, both communes
+## Sensitive item: "You have used bear bile" (ever). Innocuous item: "You were born between August and December".
+## crosswise = 1 if "Both or none of my answers are 'Yes'", 0 if "Only one of my answers is 'Yes'".
+## Estimator (Yu, Tian & Tang 2008): pi = (lambda + p - 1) / (2p - 1), lambda = share answering "both or none",
+## p = known prevalence of the innocuous item. Var(pi) = lambda(1 - lambda) / (n (2p - 1)^2).
+
+ever_pre <- "phan_4_su_dung_mat_gau_ban_da_tung_dung_mat_gau_tui_mat_gau_chua"
+ever_post <- "have_you_ever_used_farmed_or_wild_bear_bile_bear_gallbladder"
+cells <- list(
+  tibble(site = "Control", round = "2022", cw = pre_control$crosswise, ever = pre_control[[ever_pre]] == "Có", past12 = pre_control$bb_farm_last_year_num),
+  tibble(site = "Treatment", round = "2022", cw = pre_treatment$crosswise, ever = pre_treatment[[ever_pre]] == "Có", past12 = pre_treatment$bb_farm_last_year_num),
+  tibble(site = "Control", round = "2025", cw = post_control$crosswise, ever = post_control[[ever_post]] %in% c("Yes", "Yes, I used, but don't know what kind"), past12 = post_control$bb_farm_last_year_num),
+  tibble(site = "Treatment", round = "2025", cw = post_treatment$crosswise, ever = post_treatment[[ever_post]] %in% c("Yes", "Yes, I used, but don't know what kind"), past12 = post_treatment$bb_farm_last_year_num))
+x <- bind_rows(cells) %>% filter(!is.na(cw))
+
+cm <- function(cw, p) { n <- length(cw); l <- mean(cw); pi <- (l + p - 1) / (2 * p - 1); se <- sqrt(l * (1 - l) / n) / abs(2 * p - 1)
+  c(n = n, lambda = l, pi = pi, lo = pi - 1.96 * se, hi = pi + 1.96 * se, se = se) }
+
+p_uniform <- 5 / 12   # Aug-Dec under a uniform birth-month distribution
+
+# 1. Crosswise vs direct estimates by commune and round
+est <- x %>% group_by(site, round) %>% group_modify(~ {
+  r <- cm(.x$cw, p_uniform)
+  tibble(n = r["n"], pct_both_or_none = 100 * r["lambda"], cm_ever_use = 100 * r["pi"], cm_lo = 100 * r["lo"], cm_hi = 100 * r["hi"],
+         direct_ever_use = 100 * mean(.x$ever, na.rm = TRUE), direct_past12 = 100 * mean(.x$past12, na.rm = TRUE)) }) %>% ungroup()
+
+# 2. Sensitivity to the assumed share born Aug-Dec
+sens <- expand.grid(p = c(0.38, 0.40, 5 / 12, 0.43, 0.45), cell = c("Control 2022", "Treatment 2022", "Control 2025", "Treatment 2025"), stringsAsFactors = FALSE) %>%
+  as_tibble() %>% mutate(est = map2_dbl(p, cell, ~ { s <- strsplit(.y, " ")[[1]]; 100 * cm(x$cw[x$site == s[1] & x$round == s[2]], .x)["pi"] })) %>%
+  tidyr::pivot_wider(names_from = cell, values_from = est)
+
+# 3. Comprehension check: among respondents who answered the direct question, the crosswise answer
+#    implies a prevalence that should be near 100% for admitted users and near 0% (or slightly above) for non-users
+comp <- x %>% filter(!is.na(ever)) %>% group_by(round, direct = ifelse(ever, "Direct: ever used", "Direct: never used")) %>%
+  group_modify(~ { r <- cm(.x$cw, p_uniform); tibble(n = r["n"], pct_both_or_none = 100 * r["lambda"], cm_implied = 100 * r["pi"], lo = 100 * r["lo"], hi = 100 * r["hi"]) }) %>% ungroup()
+
+# Expected share answering "both or none" if everyone answered truthfully and the direct answers are right
+expected <- x %>% filter(!is.na(ever)) %>% group_by(site, round) %>%
+  summarise(observed = 100 * mean(cw), expected_if_truthful = 100 * mean(ifelse(ever, p_uniform, 1 - p_uniform)), .groups = "drop")
+
+# 4. Difference-in-differences on the crosswise estimates
+dd <- est %>% mutate(se = (cm_hi - cm_lo) / (2 * 1.96)) %>% arrange(site, round)
+did <- (dd$cm_ever_use[4] - dd$cm_ever_use[3]) - (dd$cm_ever_use[2] - dd$cm_ever_use[1]); did_se <- sqrt(sum(dd$se^2))
+
+write.csv(est %>% mutate(across(where(is.numeric), ~ round(.x, 1))), "output/table-S7-crosswise.csv", row.names = FALSE)
+print(as.data.frame(est %>% mutate(across(where(is.numeric), ~ round(.x, 1)))))
+print(as.data.frame(sens %>% mutate(across(where(is.numeric), ~ round(.x, 1)))))
+print(as.data.frame(comp %>% mutate(across(where(is.numeric), ~ round(.x, 1)))))
+print(as.data.frame(expected %>% mutate(across(where(is.numeric), ~ round(.x, 1)))))
+cat(sprintf("\nCrosswise DiD (treatment change - control change): %.1f points, 95%% CI %.1f to %.1f\n", did, did - 1.96 * did_se, did + 1.96 * did_se))
+```
+
+# Latent class analysis (Appendix S1)
+
+```{r}
+#| label: lca-prep
+lca_env <- new.env()
+sys.source("R/03_lca_prep.R", envir = lca_env)   # separate import, kept out of the main workspace
+df_combined_lca <- lca_env$df_combined_lca
+```
+
+```{r}
+#| label: lca
+
+# Refit of the latent class analysis for the belief items.
+# Changes from the original: (1) models with 1-6 classes compared by BIC, AIC and entropy;
+# (2) covariate model uses the collapsed medicine variable (5 groups) instead of all raw answer
+#     combinations, and age² rescaled (/1000), which caused implausibly small standard errors;
+# (3) a three-step check: modal class assignment, then multinomial regression of class on covariates.
+library(nnet)
+set.seed(2025)
+
+belief_vars <- c("belief_farmed_medicinal", "belief_wild_medicinal", "belief_find_wild", "belief_buy_wild",
+                 "belief_buy_farm", "belief_give_respect", "belief_give_care", "belief_harm_wild")
+
+d_lca <- df_combined_lca %>%
+  mutate(age_sq_k = age^2 / 1000,
+         # medicine: Mixed_animal (reference), Mixed_non_animal, Western, Herbal, None
+         medicine_lca = droplevels(medicine_used_collapsed),
+         # education: "None" (n = 12) merged with elementary school to avoid an empty cell
+         education = fct_relevel(fct_collapse(droplevels(education), Elementary_or_none = c("Elementary School", "None")), "High School"),
+         give_bb = factor(give_bb), receive_bb = factor(receive_bb)) %>%
+  dplyr::filter(if_all(all_of(belief_vars), ~ !is.na(.x)),
+                !is.na(age), !is.na(gender), !is.na(education), !is.na(medicine_lca),
+                !is.na(give_bb), !is.na(receive_bb))
+cat("Respondents in LCA:", nrow(d_lca), "\n")
+
+f0 <- as.formula(paste0("cbind(", paste(belief_vars, collapse = ", "), ") ~ 1"))
+
+entropy_r2 <- function(m) {
+  p <- m$posterior; k <- ncol(p); if (k == 1) return(NA_real_)
+  1 - sum(-p * log(pmax(p, 1e-12))) / (nrow(p) * log(k))
+}
+
+# ---- Step 1: number of classes ----
+fits <- lapply(1:6, function(k) poLCA(f0, data = d_lca, nclass = k, nrep = 20, maxiter = 5000, verbose = FALSE))
+lca_fit_table <- tibble(
+  classes = 1:6,
+  log_likelihood = sapply(fits, `[[`, "llik"),
+  parameters = sapply(fits, `[[`, "npar"),
+  AIC = sapply(fits, `[[`, "aic"),
+  BIC = sapply(fits, `[[`, "bic"),
+  entropy = sapply(fits, entropy_r2),
+  smallest_class_pct = sapply(fits, function(m) min(m$P) * 100)
+) %>% mutate(delta_BIC = BIC - min(BIC))
+lca_fit_table
+
+# ---- Step 2: class profiles for the 3-class solution ----
+m3 <- fits[[3]]
+# order classes: 1 = most "Agree" on wild bile medicinal value, 2 = most "DK", 3 = most "Disagree" on buying farmed bile
+prof <- sapply(m3$probs, function(p) p[, ncol(p)])            # P(DK) per class per item
+dk_class <- which.max(colMeans(t(prof)))
+rest <- setdiff(1:3, dk_class)
+agree_wild <- sapply(rest, function(k) sum(m3$probs$belief_wild_medicinal[k, c("Pr(4)", "Pr(5)")]))
+new_order <- c(rest[which.max(agree_wild)], dk_class, rest[which.min(agree_wild)])
+m3 <- poLCA(f0, data = d_lca, nclass = 3, maxiter = 5000, verbose = FALSE,
+            probs.start = poLCA.reorder(m3$probs.start, new_order))
+cat("\nClass shares (1 = moderate support, 2 = uncertain, 3 = opposed):", round(m3$P, 3), "\n")
+lca_profiles <- imap_dfr(m3$probs, function(p, item) {
+  colnames(p) <- levels(d_lca[[item]])
+  as_tibble(p) %>% mutate(class = 1:3, item = item, .before = 1)
+})
+lca_profiles %>% mutate(across(where(is.double), ~ round(.x, 2))) %>% print(n = 30, width = 200)
+
+# 4-class profiles, to judge whether a fourth class adds an interpretable group
+m4 <- fits[[4]]
+cat("\n4-class shares:", round(m4$P, 3), "\n")
+imap_dfr(m4$probs, function(p, item) { colnames(p) <- levels(d_lca[[item]]); as_tibble(p) %>% mutate(class = 1:4, item = item, .before = 1) }) %>%
+  mutate(across(where(is.double), ~ round(.x, 2))) %>% print(n = 40, width = 200)
+
+# ---- Step 3: covariate (latent class regression) model, starting from the 3-class solution ----
+f_cov <- as.formula(paste0("cbind(", paste(belief_vars, collapse = ", "), ") ~ group * time + gender + age_sq_k + ",
+                           "medicine_lca + give_bb + receive_bb + bb_farm_last_year_num + education"))
+m3_cov <- poLCA(f_cov, data = d_lca, nclass = 3, maxiter = 5000, verbose = FALSE, probs.start = m3$probs)
+cat("\nClass shares in covariate model:", round(m3_cov$P, 3), "\n")
+
+cov_tab <- function(m) {
+  k <- ncol(m$coeff) + 1
+  se <- matrix(sqrt(diag(m$coeff.V)), ncol = k - 1)
+  map_dfr(seq_len(k - 1), function(j) tibble(
+    comparison = paste0("Class ", j + 1, " vs Class 1"), term = rownames(m$coeff),
+    estimate = m$coeff[, j], se = se[, j], z = estimate / se, p = 2 * pnorm(abs(z), lower.tail = FALSE)))
+}
+lca_cov_table <- cov_tab(m3_cov)
+lca_cov_table %>% mutate(across(c(estimate, se, z), ~ round(.x, 3)), p = signif(p, 3)) %>% print(n = 60)
+
+# ---- Step 4: three-step check (modal assignment, then multinomial regression) ----
+d_lca$class_modal <- factor(m3$predclass, labels = c("Moderate", "Uncertain", "Opposed"))
+m_3step <- multinom(class_modal ~ group * time + gender + age_sq_k + medicine_lca + give_bb + receive_bb +
+                      bb_farm_last_year_num + education, data = d_lca, trace = FALSE)
+s <- summary(m_3step)
+three_step <- map_dfr(rownames(s$coefficients), function(r) tibble(
+  comparison = paste(r, "vs Moderate"), term = colnames(s$coefficients),
+  estimate = s$coefficients[r, ], se = s$standard.errors[r, ],
+  p = 2 * pnorm(abs(estimate / se), lower.tail = FALSE)))
+three_step %>% mutate(across(c(estimate, se), ~ round(.x, 3)), p = signif(p, 3)) %>% print(n = 60)
+
+# Class membership (modal) by site and round
+d_lca %>% count(group, time, class_modal) %>% group_by(group, time) %>%
+  mutate(pct = round(n / sum(n) * 100, 1)) %>% ungroup() %>%
+  dplyr::select(-n) %>% pivot_wider(names_from = class_modal, values_from = pct)
+
+write_csv(lca_fit_table, "output/table-S1-lca-fit.csv")
+write_csv(lca_cov_table, "output/table-S3-lca-covariates.csv")
+write_csv(three_step, "output/lca-three-step-check.csv")
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+sessionInfo()
+```
+

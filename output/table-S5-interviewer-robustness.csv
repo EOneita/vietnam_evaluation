@@ -1,0 +1,51 @@
+"outcome","spec","n","did","se","OR","p"
+"Use (Table 3)","Original",1690,-3.65,0.57,0.03,1.6e-10
+"Use (Table 3)","Interviewer RE",1690,-3.7,0.57,0.02,1.1e-10
+"Use (Table 3)","Interviewer FE (Firth)",1690,-3.59,0.55,0.03,9.1e-13
+"Use (Table 3)","Interviewer RE, coding B",1690,-3.7,0.57,0.02,1.1e-10
+"Use (Table 5)","Original (Firth)",1690,-3.41,0.59,0.03,7.7e-10
+"Use (Table 5)","Interviewer RE (weak prior)",1690,-3.59,0.64,0.03,2.4e-08
+"Use (Table 5)","Interviewer FE (Firth)",1690,-3.38,0.6,0.03,4.9e-09
+"Western/non-animal medicine","Original",1690,-0.32,0.3,0.73,0.29
+"Western/non-animal medicine","Interviewer RE",1690,-0.45,0.32,0.64,0.16
+"Western/non-animal medicine","Interviewer FE",1690,-0.52,0.32,0.6,0.11
+"Ever given bear bile","Original",1690,-1.21,0.34,0.3,0.00035
+"Ever given bear bile","Interviewer RE",1690,-1.48,0.36,0.23,4.4e-05
+"Ever given bear bile","Interviewer FE",1690,-1.47,0.37,0.23,5.9e-05
+"Ever received bear bile","Original",1690,-1.7,0.28,0.18,1.4e-09
+"Ever received bear bile","Interviewer RE",1690,-2.1,0.31,0.12,1.9e-11
+"Ever received bear bile","Interviewer FE",1690,-2.09,0.32,0.12,3.6e-11
+"Farmed bile has medicinal value","Original",1189,-1.32,0.24,0.27,2.3e-08
+"Farmed bile has medicinal value","Interviewer RE",1189,-1.37,0.24,0.25,1.3e-08
+"Farmed bile has medicinal value","Interviewer FE",1189,-1.38,0.24,0.25,1.5e-08
+"Farmed bile has medicinal value","Interviewer RE, coding B",1189,-1.37,0.24,0.25,1.3e-08
+"Wild bile has medicinal value","Original",1141,-1.68,0.25,0.19,3.2e-11
+"Wild bile has medicinal value","Interviewer RE",1141,-1.7,0.25,0.18,2.3e-11
+"Wild bile has medicinal value","Interviewer FE",1141,-1.71,0.26,0.18,4.4e-11
+"Wild bile has medicinal value","Interviewer RE, coding B",1141,-1.7,0.25,0.18,2.4e-11
+"Easy to buy wild bile","Original",890,-0.15,0.41,0.86,0.71
+"Easy to buy wild bile","Interviewer RE",890,-0.04,0.46,0.96,0.92
+"Easy to buy wild bile","Interviewer FE",890,-0.05,0.46,0.95,0.91
+"Easy to buy wild bile","Interviewer RE, coding B",890,-0.09,0.47,0.92,0.85
+"Easy to buy farmed bile","Original",1099,-0.57,0.25,0.56,0.023
+"Easy to buy farmed bile","Interviewer RE",1099,-0.79,0.26,0.46,0.0028
+"Easy to buy farmed bile","Interviewer FE",1099,-0.82,0.26,0.44,0.0019
+"Easy to buy farmed bile","Interviewer RE, coding B",1099,-0.77,0.27,0.46,0.0036
+"Gift shows respect","Original",1187,0.34,0.23,1.41,0.14
+"Gift shows respect","Interviewer RE",1187,0.38,0.24,1.46,0.12
+"Gift shows respect","Interviewer FE",1187,0.37,0.24,1.45,0.13
+"Gift shows respect","Interviewer RE, coding B",1187,0.38,0.24,1.46,0.12
+"Gift shows caring","Original",1274,-0.37,0.23,0.69,0.11
+"Gift shows caring","Interviewer RE",1274,-0.49,0.24,0.61,0.04
+"Gift shows caring","Interviewer FE",1274,-0.52,0.24,0.6,0.031
+"Gift shows caring","Interviewer RE, coding B",1274,-0.48,0.24,0.62,0.043
+"Bears common in the wild","Original",1072,0.12,0.33,1.13,0.71
+"Bears common in the wild","Interviewer RE",1072,0.28,0.36,1.32,0.43
+"Bears common in the wild","Interviewer FE",1072,0.24,0.36,1.27,0.5
+"Bears common in the wild","Interviewer RE, coding B",1072,0.28,0.36,1.33,0.43
+"Use does not harm wild bears","Original",1057,-0.74,0.28,0.48,0.0079
+"Use does not harm wild bears","Interviewer RE",1057,-0.57,0.3,0.56,0.053
+"Use does not harm wild bears","Interviewer FE",1057,-0.58,0.3,0.56,0.051
+"Use does not harm wild bears","Interviewer RE, coding B",1057,-0.57,0.3,0.57,0.057
+"""Don't know"" responses (of 8)","Original",1690,0.8,0.28,2.22,0.0042
+"""Don't know"" responses (of 8)","Interviewer RE",1690,0.82,0.25,2.26,0.0013

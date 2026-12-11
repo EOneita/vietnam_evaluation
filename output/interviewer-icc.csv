@@ -1,0 +1,14 @@
+"outcome","icc_latent"
+"use",0.088
+"medicine",0.198
+"give",0.286
+"receive",0.302
+"belief: Farmed bile has medicinal value",0.078
+"belief: Wild bile has medicinal value",0.026
+"belief: Easy to buy wild bile",0.456
+"belief: Easy to buy farmed bile",0.694
+"belief: Gift shows respect",0.158
+"belief: Gift shows caring",0.256
+"belief: Bears common in the wild",0.469
+"belief: Use does not harm wild bears",0.449
+"dont_know",0.199
