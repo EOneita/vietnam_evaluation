@@ -17,12 +17,7 @@ The campaign ran in Quỳnh Lương commune (treatment) from October 2023 to Oct
 
 ## Data
 
-Place the two Kobo Toolbox exports in `data/`:
-
-- `Bear_Bile_Demand_Reduction_Pre-Implementation_Survey_-_all_versions_-_Vietnamese_-_2025-06-17-20-07-41.xlsx`
-- `Bear_Bile_Demand_Reduction_Post-Implementation_Survey_-_all_versions_-_English_en_-_2025-06-17-20-03-10.xlsx`
-
-<!-- Add data availability statement here (e.g., repository DOI, or "available from the authors on reasonable request"). -->
+We did not explicitly inform respondents that their anonymized data would be shared following project completion. Consequently, we do not share it publicly here. De-identified data is available from the authors on reasonable request.
 
 ## Running the analysis
 
@@ -30,7 +25,7 @@ Place the two Kobo Toolbox exports in `data/`:
 quarto render analysis.qmd
 ```
 
-R 4.3 or later. The pre-campaign export contains Vietnamese text, so run R in a UTF-8 locale.
+R 4.3 or later.
 
 Packages (CRAN): tidyverse, readxl, janitor, stringi, MASS, nnet, ordinal, lme4, blme, logistf, MatchIt, poLCA, knitr. Optional: gt (Word versions of some tables).
 
@@ -56,8 +51,8 @@ Packages (CRAN): tidyverse, readxl, janitor, stringi, MASS, nnet, ordinal, lme4,
 
 - `group`: 0 = control, 1 = treatment. `time`: 0 = 2022, 1 = 2025. `group:time` is the difference-in-differences term.
 - `gender`: 1 = woman.
-- Belief items: 1 = strongly disagree to 5 = strongly agree; "don't know" is missing in the ordinal models.
-- Interviewers: one interviewer worked in both survey rounds. Vinh University students who each conducted one interview in 2022 are pooled. Two entries are treated as typos (CFD → CTD, CTTF → CTTD). The sensitivity coding `interviewer_B` reverses both choices.
+- Belief items: 1 = strongly disagree to 5 = strongly agree; "don't know" is missing in the ordinal models (NA).
+- Interviewers: one interviewer worked in both survey rounds. Vinh University students who each conducted one interview in 2022 are pooled. The sensitivity coding `interviewer_B` reverses both choices.
 
 ## Notes
 
