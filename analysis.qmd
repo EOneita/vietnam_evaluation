@@ -11,9 +11,9 @@ execute:
 
 This file reproduces every analysis reported in the manuscript and its Appendix, in manuscript order. Render it from the project folder (`quarto render analysis.qmd`). Tables and figures are written to `output/`.
 
-**Data.** The pre-campaign survey (2022) was exported in Vietnamese and the post-campaign survey (2025) in English; `R/01_import_prep.R` harmonises them.
+**Data.** Place the two Kobo exports in `data/` (see `README.md`). The pre-campaign survey (2022) was exported in Vietnamese and the post-campaign survey (2025) in English; `R/01_import_prep.R` harmonises them.
 
-**Coding conventions.** `group`: 0 = control (Quỳnh Thọ), 1 = treatment (Quỳnh Lương). `time`: 0 = pre-campaign (2022), 1 = post-campaign (2025). `group:time` is the difference-in-differences term. `gender`: 1 = woman. Belief items are coded 1 (strongly disagree) to 5 (strongly agree), with "don't know" as missing (NA) unless stated.
+**Coding conventions.** `group`: 0 = control (Quỳnh Thọ), 1 = treatment (Quỳnh Lương). `time`: 0 = pre-campaign (2022), 1 = post-campaign (2025). `group:time` is the difference-in-differences term. `gender`: 1 = woman. Belief items are coded 1 (strongly disagree) to 5 (strongly agree), with "don't know" as missing unless stated.
 
 **Interviewers.** Coding confirmed by the field team (30 November 2026); see `R/02_interviewers.R`.
 
@@ -170,6 +170,40 @@ for (nm in names(cells)) { cat("\n", nm, ":\n"); print(table(cells[[nm]][[wild_r
 m_table3 <- glm(bb_farm_last_year_num ~ group * time, family = binomial, data = df_combined)
 summary(m_table3)
 # time = change in the control commune; group:time = additional change in the treatment commune
+```
+
+## Religion and interviewers (response to reviewers, lines 227–234)
+
+```{r}
+#| label: religion-check
+# Ancestor worship was a multiple-response option. Respondents often report "no religion" while
+# practising ancestor veneration, so both options could be selected.
+pre_anc <- "phan_2_thong_tin_ca_nhan_ban_theo_ton_giao_nao_tho_to_tien"; pre_none <- "phan_2_thong_tin_ca_nhan_ban_theo_ton_giao_nao_khong"
+post_anc <- "what_is_your_religion_ancestor_spirits";                 post_none <- "what_is_your_religion_none"
+as_num <- function(x) as.numeric(as.character(x))
+df_combined$ancestor <- c(as_num(pre_control[[pre_anc]]), as_num(pre_treatment[[pre_anc]]),
+                          as_num(post_control[[post_anc]]), as_num(post_treatment[[post_anc]]))
+df_combined$no_religion <- c(as_num(pre_control[[pre_none]]), as_num(pre_treatment[[pre_none]]),
+                             as_num(post_control[[post_none]]), as_num(post_treatment[[post_none]]))
+
+# 1. Ancestor worship, and "no religion" selected together with ancestor worship, by commune and round
+df_combined %>% group_by(group, time) %>%
+  summarise(n = n(), pct_ancestor_worship = round(100 * mean(ancestor), 1),
+            pct_no_religion_and_ancestor = round(100 * mean(ancestor == 1 & no_religion == 1), 1), .groups = "drop")
+
+# 2. Variation between interviewers in the pre-campaign control sample (the only low sample)
+pre_control_rel <- df_combined %>% filter(group == 0, time == 0) %>% mutate(interviewer = droplevels(interviewer))
+religion_by_interviewer <- table(pre_control_rel$interviewer, pre_control_rel$ancestor, dnn = c("interviewer", "ancestor_worship"))
+religion_by_interviewer
+round(100 * prop.table(religion_by_interviewer, 1), 1)
+chisq.test(religion_by_interviewer)                                   # small cells, so also a Monte Carlo p-value:
+chisq.test(religion_by_interviewer, simulate.p.value = TRUE, B = 10000)
+
+# 3. Does ancestor worship change the campaign estimate, or predict use?
+m_religion <- glm(bb_farm_last_year_num ~ group * time + ancestor, binomial, df_combined)
+bind_rows(did_without = tibble(term = "group:time", estimate = coef(m_table3)["group:time"], p = coef(summary(m_table3))["group:time", 4]),
+          with_ancestor = tibble(term = c("group:time", "ancestor"), estimate = coef(m_religion)[c("group:time", "ancestor")],
+                                 p = coef(summary(m_religion))[c("group:time", "ancestor"), 4]), .id = "model")
 ```
 
 ## Model selection (Appendix Figure S1)
